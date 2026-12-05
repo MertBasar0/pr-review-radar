@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>C · Genişletilmiş kart</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#0f766e}a:hover{color:#115e59}
+button{font-family:inherit;cursor:pointer}
+</style>
+</helmet>
+<div style="width:456px;height:650px;box-sizing:border-box;background:#fafaf9;color:#1c1917;font-family:'Segoe UI Variable Small','Segoe UI',system-ui,sans-serif;font-size:12px;font-variant-numeric:tabular-nums;display:flex;flex-direction:column;border:1px solid #d6d3d1;overflow:hidden">
+
+<header style="height:36px;flex:none;display:flex;align-items:center;gap:8px;padding:0 6px 0 12px;background:#f5f5f4;border-bottom:1px solid #d6d3d1">
+<strong style="font-size:13px">PR Radar</strong>
+<span style="color:#57534e">4 dk önce</span>
+<span style="flex:1"></span>
+<button aria-label="Yenile" style="width:28px;height:28px;border:0;border-radius:3px;background:transparent;color:#1c1917">↻</button>
+<button aria-label="Kapat" style="width:28px;height:28px;border:0;border-radius:3px;background:transparent;color:#1c1917">✕</button>
+</header>
+
+<nav aria-label="İşler, sıkışık" style="flex:none;border-bottom:1px solid #d6d3d1;display:flex;flex-direction:column;padding:2px 4px">
+<button style="height:24px;display:grid;grid-template-columns:52px minmax(0,1fr) 72px;gap:6px;align-items:center;padding:0 8px;border:0;background:transparent;color:#1c1917;font-size:12px;text-align:left"><span style="font-weight:700">◆ Sen</span><span>#211874 · Robo · teyit yok</span><span style="text-align:right;color:#57534e">4 Ara 10:12</span></button>
+<button style="height:24px;display:grid;grid-template-columns:52px minmax(0,1fr) 72px;gap:6px;align-items:center;padding:0 7px;border:1px solid #0f766e;border-radius:3px;background:#e6f2f0;color:#1c1917;font-size:12px;text-align:left"><span style="font-weight:700">◆ Sen</span><span><strong>#210068</strong> · <span style="color:#b91c1c">✕ CI</span> · ▲ eski</span><span style="text-align:right;color:#57534e">1 Ara 19:23</span></button>
+<button style="height:24px;display:grid;grid-template-columns:52px minmax(0,1fr) 72px;gap:6px;align-items:center;padding:0 8px;border:0;background:transparent;color:#57534e;font-size:12px;text-align:left"><span>◷ Mnt</span><span>#209593 · ✓ CI</span><span style="text-align:right">1 Ara 01:55</span></button>
+<button style="height:24px;display:grid;grid-template-columns:52px minmax(0,1fr) 72px;gap:6px;align-items:center;padding:0 8px;border:0;background:transparent;color:#1c1917;font-size:12px;text-align:left"><span style="font-weight:700">◆ Sen</span><span>#206691 · Yerel · PR yok</span><span style="text-align:right;color:#57534e">27 Kas 16:40</span></button>
+</nav>
+
+<main style="flex:1;overflow:hidden;padding:10px 12px;display:flex;flex-direction:column;gap:10px">
+<div style="display:flex;gap:8px;align-items:baseline">
+<h1 style="margin:0;font-size:14px;font-weight:600;line-height:1.3;flex:1">runtime.llm transport errors lose session attribution and terminal outcome</h1>
+<button style="height:24px;padding:0 8px;border-radius:3px;border:1px solid #a8a29e;background:#fff;color:#1c1917;font-size:12px;flex:none">İşlemler ▾</button>
+</div>
+
+<dl style="margin:0;display:grid;grid-template-columns:84px minmax(0,1fr);gap:3px 8px;border-top:1px solid #e7e5e4;border-bottom:1px solid #e7e5e4;padding:6px 0">
+<dt style="color:#57534e">Sıra</dt><dd style="margin:0;font-weight:700">◆ Sende · CI düzeltmesi bekleniyor</dd>
+<dt style="color:#57534e">Sahip</dt><dd style="margin:0">Robo · @roboclaw-bot</dd>
+<dt style="color:#57534e">Issue / PR</dt><dd style="margin:0">#210068 → PR #210151 · main</dd>
+<dt style="color:#57534e">Açılış</dt><dd style="margin:0">1 Ara 2026 19:23:25 (+03:00)</dd>
+<dt style="color:#57534e">Son kontrol</dt><dd style="margin:0">▲ 1.12.2026 22:23 · <strong>eski olabilir</strong> <button style="height:20px;padding:0 6px;border:1px solid #a8a29e;border-radius:3px;background:#fff;color:#1c1917;font-size:11px">Yenile</button></dd>
+<dt style="color:#57534e">Geçerli commit</dt><dd style="margin:0;font-family:'Cascadia Mono',Consolas,monospace;font-size:11px;word-break:break-all;user-select:text">fa92249c207c4e1b8d03a5f7c2e96b1d0a4f3e58</dd>
+</dl>
+
+<section style="display:flex;flex-direction:column;gap:4px">
+<div style="display:flex;justify-content:space-between;color:#57534e;font-weight:600"><span>CI · 3 ✕ · 8 ✓</span><button style="height:20px;padding:0;border:0;background:transparent;color:#0f766e;font-size:12px">tümü ▾</button></div>
+<div style="background:#fff;border:1px solid #e7e5e4;border-radius:3px;padding:6px 8px;font-family:'Cascadia Mono',Consolas,monospace;font-size:11px;line-height:1.5;white-space:pre-wrap;word-break:break-all;user-select:text"><span style="color:#b91c1c">✕ 1</span> pnpm check:changed --base a142f196aa1a766ef6f2038b36b2ed0750493ce2 --head HEAD
+<span style="color:#b91c1c">src/plugins/runtime/runtime-llm.runtime.ts:214:7  error  'attribution' is assigned a value but never used</span></div>
+<div style="display:flex;gap:6px;color:#44403c;font-family:'Cascadia Mono',Consolas,monospace;font-size:11px"><span style="color:#b91c1c">✕ 1</span><span style="flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">pnpm test src/plugins/runtime/runtime-llm-diagnostics.runtime.test.ts</span><span>⧉</span></div>
+</section>
+
+<section style="display:flex;flex-direction:column;gap:6px;border-top:1px solid #e7e5e4;padding-top:8px">
+<div style="display:flex;gap:8px;align-items:center">
+<span style="width:56px;color:#57534e">Adım 1</span>
+<button style="height:28px;padding:0 12px;border-radius:3px;border:0;background:#0f766e;color:#fff;font-size:12px;font-weight:600">CI düzeltmesi iste</button>
+<span style="color:#57534e">aynı sohbete 1 mesaj</span>
+</div>
+<div style="display:flex;gap:8px;align-items:center">
+<span style="width:56px;color:#57534e">Adım 2</span>
+<button style="height:28px;padding:0 10px;border-radius:3px;border:1px solid #a8a29e;background:#fff;color:#1c1917;font-size:12px">Dal güncellemesini onayla…</button>
+<span style="color:#57534e">ayrı onay</span>
+</div>
+</section>
+</main>
+
+<footer style="height:32px;flex:none;display:flex;align-items:center;gap:8px;padding:0 12px;border-top:1px solid #d6d3d1;background:#f5f5f4;color:#57534e">
+<span>↑↓ satır · Enter detay · Esc liste</span>
+<span style="flex:1"></span>
+<span>Ctrl+Alt+R</span>
+</footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":456,"height":650}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

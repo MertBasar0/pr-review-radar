@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>A+ · Robo kartı aynı düzende</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#9cc3ff}a:hover{color:#c9ddff}
+button{font-family:inherit;cursor:pointer}
+td,th{padding:5px 4px;vertical-align:middle;border-top:1px solid #2c333e;text-align:left}
+</style>
+</helmet>
+<div style="width:370px;height:650px;box-sizing:border-box;background:#14171c;color:#e7e9ec;font-family:'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;font-size:13px;display:flex;flex-direction:column;border:1px solid #2c333e;overflow:hidden">
+
+<header style="height:44px;flex:none;display:flex;align-items:center;gap:6px;padding:0 6px 0 12px;border-bottom:1px solid #2c333e">
+<strong style="font-size:14px">PR Radar</strong>
+<span style="color:#a3abb6">· 2 dk önce</span>
+<span style="flex:1"></span>
+<button aria-label="Kapat" style="width:32px;height:32px;border:0;border-radius:6px;background:transparent;color:#c4cad3">✕</button>
+</header>
+
+<main style="flex:1;overflow:hidden;padding:8px 12px">
+<article style="height:100%;box-sizing:border-box;background:#1b1f26;border:2px solid #7fb2ff;border-radius:8px;display:flex;flex-direction:column;overflow:hidden">
+<div style="padding:10px 11px 8px;display:flex;flex-direction:column;gap:4px;border-bottom:1px solid #2c333e">
+<div style="display:flex;align-items:center;gap:6px;font-size:12px"><span style="border:1px solid #3a424e;color:#c4cad3;border-radius:4px;padding:0 6px">◷ Robo'da</span><span style="color:#c4cad3">Robo · #210068 → PR #210151</span></div>
+<div style="font-size:14px;font-weight:600">runtime.llm transport errors lose session attribution</div>
+<div style="color:#8b94a0;font-size:12px">Açılış 1 Ara 2026 19:23:25 (+03:00)</div>
+</div>
+
+<div style="padding:10px 11px;display:flex;flex-direction:column;gap:9px">
+<div style="display:grid;grid-template-columns:48px minmax(0,1fr);gap:6px 8px;background:#171a20;border:1px solid #2c333e;border-radius:6px;padding:8px 10px;font-size:12px;line-height:1.45">
+<span style="color:#a3abb6">PR</span><span><strong>Açık · ✓ CI</strong> · son kontrol 5 Ara 09:20, <span style="font-family:'Cascadia Mono',Consolas,monospace">4b07e1d</span> için</span>
+<span style="color:#a3abb6">Tur</span><span><strong>◷ Robo'nun yanıtı bekleniyor</strong> · 12 dk önce “PR açıklamasını güncelle” istendi</span>
+</div>
+
+<table style="border-collapse:collapse;width:100%;font-size:12px">
+<thead><tr style="color:#a3abb6"><th style="font-weight:600;border-top:0">Eylem</th><th style="font-weight:600;border-top:0">Ne olur</th><th style="font-weight:600;border-top:0;text-align:right">Mesaj</th></tr></thead>
+<tbody>
+<tr><td><button style="height:32px;padding:0 10px;border-radius:6px;border:1px solid #7fb2ff;background:transparent;color:#cfe0ff;font-weight:600;font-size:12px;white-space:nowrap">Son turu incele</button></td><td style="color:#c4cad3">Sohbet son turda açılır</td><td style="text-align:right;font-weight:700">0</td></tr>
+<tr><td><button style="min-height:30px;padding:3px 8px;border-radius:6px;border:1px solid #3a424e;background:transparent;color:#e7e9ec;font-size:12px;text-align:left;width:118px">Bekleyen talimatı gönder…</button></td><td style="color:#c4cad3">Önceden hazırlanmış metin</td><td style="text-align:right;font-weight:700">1</td></tr>
+<tr><td><button style="height:30px;padding:0 8px;border-radius:6px;border:1px solid #3a424e;background:transparent;color:#e7e9ec;font-size:12px;white-space:nowrap">Takip görevi ver…</button></td><td style="color:#c4cad3">Aynı sohbete yeni görev yazarsın</td><td style="text-align:right;font-weight:700">1</td></tr>
+</tbody>
+</table>
+
+<div style="display:flex;gap:8px;background:#2a2515;border:1px solid #5c4a1f;border-radius:6px;padding:7px 10px;font-size:12px;color:#f5d79a;line-height:1.45">
+<span style="font-weight:700">▲</span><span>Robo henüz yanıt vermedi. Göndermek turu bölebilir; iki gönder eylemi de önce metni gösterip sorar.</span>
+</div>
+<span style="color:#8b94a0;font-size:12px">“Takip görevi ver…” menüde “Aynı sohbette takip görevi ver” olarak geçer.</span>
+</div>
+</article>
+</main>
+
+<footer style="height:40px;flex:none;display:flex;align-items:center;gap:8px;padding:0 12px;border-top:1px solid #2c333e;font-size:12px;color:#a3abb6">
+<button style="height:28px;padding:0 10px;border-radius:6px;border:1px solid #2c333e;background:transparent;color:#e7e9ec;font-size:12px">İşlemler ▾</button>
+<span style="flex:1"></span>
+<span>Yanıt gelince sıra sana geçer</span>
+</footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":370,"height":650}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>Gözlemler</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#2f5fb3}a:hover{color:#1d3f7a}
+code{font-family:"Cascadia Mono",Consolas,ui-monospace,monospace;font-size:12px;background:#eef0f3;padding:1px 4px;border-radius:3px}
+</style>
+</helmet>
+<div style="width:1400px;height:1600px;box-sizing:border-box;padding:56px 64px;background:#f6f6f4;color:#1c1f24;font-family:'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;display:flex;flex-direction:column;gap:28px">
+<div style="display:flex;justify-content:space-between;align-items:flex-end;gap:40px">
+<div style="display:flex;flex-direction:column;gap:8px">
+<p style="margin:0;font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:#5b6470;font-weight:600">PR Review Radar · Windows HUD · 4 Aralık 2026</p>
+<h1 style="margin:0;font-size:40px;line-height:1.1;font-weight:650">Üç görsel yön, aynı dört iş</h1>
+<p style="margin:0;font-size:16px;line-height:1.5;color:#3d444d;max-width:760px">Önce kurulu sürümden üç gözlem. Aşağıdaki üç sıra aynı Türkçe içeriği ve aynı durumları üç farklı temayla gösteriyor: ana ekran 456×650, genişletilmiş kart, 370 dar ve geniş pencere. Commit kimlikleri ve zamanlar örnek veridir.</p>
+</div>
+<div style="display:flex;gap:8px;align-items:center;font-size:13px;color:#3d444d"><span style="border:1px dashed #8a5a00;color:#8a5a00;border-radius:4px;padding:2px 6px;font-size:11px;font-weight:700;letter-spacing:.05em">ÖNERİ</span>işaretli öğeler bugünkü HUD'da olmayan yeni etkileşimler</div>
+</div>
+
+<div style="display:grid;grid-template-columns:420px minmax(0,1fr) 300px;gap:32px;align-items:start">
+<figure style="margin:0;display:flex;flex-direction:column;gap:8px">
+<div style="position:relative;width:420px;height:457px;border-radius:8px;overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,.2)">
+<img src="../ref/dark.png" alt="dark.png: mevcut HUD koyu önizleme, geniş pencere" style="width:420px;height:457px;display:block">
+<span style="position:absolute;left:8px;top:112px;width:404px;height:84px;border:2px solid #ff9f1a;border-radius:4px"></span>
+<span style="position:absolute;left:396px;top:96px;width:22px;height:22px;border-radius:11px;background:#ff9f1a;color:#1c1f24;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center">1</span>
+<span style="position:absolute;left:8px;top:72px;width:150px;height:10px;border:2px solid #ff9f1a;border-radius:4px"></span>
+<span style="position:absolute;left:162px;top:66px;width:22px;height:22px;border-radius:11px;background:#ff9f1a;color:#1c1f24;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center">2</span>
+<span style="position:absolute;left:6px;top:36px;width:408px;height:20px;border:2px solid #ff9f1a;border-radius:4px"></span>
+<span style="position:absolute;left:396px;top:24px;width:22px;height:22px;border-radius:11px;background:#ff9f1a;color:#1c1f24;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center">3</span>
+</div>
+<figcaption style="font-size:12px;color:#5b6470">dark.png · 1920 genişlik, ilk kartın düğmeleri ancak 1000 px aşağıda</figcaption>
+</figure>
+
+<div style="display:flex;flex-direction:column;gap:20px">
+<section style="background:#fff;border:1px solid #dcdfe3;border-radius:8px;padding:20px 22px;display:flex;flex-direction:column;gap:8px">
+<h2 style="margin:0;font-size:18px;display:flex;gap:10px;align-items:center"><span style="width:24px;height:24px;border-radius:12px;background:#ff9f1a;font-size:13px;display:flex;align-items:center;justify-content:center">1</span>Test komutları düğmeleri ekranın dışına itiyor</h2>
+<p style="margin:0;font-size:14px;line-height:1.55;color:#3d444d">#210068 kartında “Robo tarafından bildirilen testler” 11 komutu tam metin döküyor; kart 30 satıra çıkıyor ve beş düğme kartın en altına, pencere başından ~1000 px aşağıya iniyor. 456 genişlikte her komut 3–4 satıra kırılır, ilk kartın düğmesi ilk ekranda hiç görünmez, ikinci iş ancak kaydırınca gelir. Başarısız olan (<code>çıkış kodu 1</code>) ile geçen satırlar aynı gri tonda.</p>
+<p style="margin:0;font-size:14px;line-height:1.55"><strong>Karar:</strong> kart yalnızca özet + son sonuç satırı taşır; tam komutlar detayda, monospace ve kopyalanabilir, başarısızlar üstte.</p>
+</section>
+<section style="background:#fff;border:1px solid #dcdfe3;border-radius:8px;padding:20px 22px;display:flex;flex-direction:column;gap:8px">
+<h2 style="margin:0;font-size:18px;display:flex;gap:10px;align-items:center"><span style="width:24px;height:24px;border-radius:12px;background:#ff9f1a;font-size:13px;display:flex;align-items:center;justify-content:center">2</span>“PR açık” ile “sıra sende” aynı satırda karışıyor</h2>
+<p style="margin:0;font-size:14px;line-height:1.55;color:#3d444d">Başlık satırı <code>Issue #210068 · Robo · preparing-for-issue · 361e1b79 · PR açık</code> tek renkte: PR'ın durumu, Robo'nun aşaması ve commit eşit ağırlıkta. Robo'nun yeni talimat beklediği ya da maintainer'ın incelediği hiçbir yerde yazmıyor. Yerel kartta ise “Git doğrulaması bekliyor · Tur 1” gri alt yazıda; “kim bekliyor, neden” sorusu cevapsız.</p>
+<p style="margin:0;font-size:14px;line-height:1.55"><strong>Karar:</strong> her kartın ilk satırı “Sıra: Sende / Robo'da / Maintainer'da” rozetidir; PR açık/kapalı ayrı bir olgu etiketi olur.</p>
+</section>
+<section style="background:#fff;border:1px solid #dcdfe3;border-radius:8px;padding:20px 22px;display:flex;flex-direction:column;gap:8px">
+<h2 style="margin:0;font-size:18px;display:flex;gap:10px;align-items:center"><span style="width:24px;height:24px;border-radius:12px;background:#ff9f1a;font-size:13px;display:flex;align-items:center;justify-content:center">3</span>En güçlü renk karara değil sayaçlara gidiyor</h2>
+<p style="margin:0;font-size:14px;line-height:1.55;color:#3d444d">En doygun öğeler üstteki gökkuşağı şerit, dört renkli sayaç kutusu ve yeşil “#Issue Başlat”. En kalın çerçeve değeri <code>0</code> olan ADAY/İZLEME kutusunda. Kartlardaki beş düğme eşit ağırlıkta; sarı temada hepsi sarı dolgulu, hiçbiri öne çıkmıyor. yerel-kart.png'deki kırmızı “Başarısız CI · unit” doğru yerde, ama yanındaki düğme “Cevabı aç”, düzeltme değil.</p>
+<p style="margin:0;font-size:14px;line-height:1.55"><strong>Karar:</strong> vurgu rengi yalnızca kartın tek baskın düğmesinde ve “Sende” rozetinde; sayaçlar tek satır özete iner.</p>
+</section>
+</div>
+
+<figure style="margin:0;display:flex;flex-direction:column;gap:8px">
+<div style="position:relative;width:300px;height:428px;border-radius:8px;overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,.2)">
+<img src="../ref/yerel-kart.png" alt="yerel-kart.png: eski sürüm, dar pencerede yerel doğrulama kartı" style="width:300px;height:428px;display:block">
+<span style="position:absolute;left:18px;top:136px;width:196px;height:12px;border:2px solid #ff9f1a;border-radius:4px"></span>
+<span style="position:absolute;left:218px;top:128px;width:22px;height:22px;border-radius:11px;background:#ff9f1a;color:#1c1f24;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center">2</span>
+<span style="position:absolute;left:18px;top:168px;width:140px;height:36px;border:2px solid #ff9f1a;border-radius:4px"></span>
+<span style="position:absolute;left:162px;top:172px;width:22px;height:22px;border-radius:11px;background:#ff9f1a;color:#1c1f24;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center">3</span>
+</div>
+<figcaption style="font-size:12px;color:#5b6470">yerel-kart.png · eski sürüm; “Kalan tur” artık yok, tur sayısı yalnızca geçmiş bilgisi</figcaption>
+</figure>
+</div>
+
+<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:32px">
+<section style="display:flex;flex-direction:column;gap:10px">
+<h2 style="margin:0;font-size:18px">Üç temada aynı içerik · yeniden eskiye</h2>
+<table style="border-collapse:collapse;font-size:13px;line-height:1.4">
+<thead><tr style="text-align:left;color:#5b6470"><th style="padding:6px 8px;border-bottom:1px solid #cfd3d8;font-weight:600">Açılış</th><th style="padding:6px 8px;border-bottom:1px solid #cfd3d8;font-weight:600">İş</th><th style="padding:6px 8px;border-bottom:1px solid #cfd3d8;font-weight:600">Sıra</th><th style="padding:6px 8px;border-bottom:1px solid #cfd3d8;font-weight:600">Baskın eylem</th></tr></thead>
+<tbody>
+<tr><td style="padding:6px 8px;border-bottom:1px solid #e4e6e9;white-space:nowrap">4 Ara 10:12</td><td style="padding:6px 8px;border-bottom:1px solid #e4e6e9">Robo · Issue #211874 · görev hazır, gönderim teyidi yok</td><td style="padding:6px 8px;border-bottom:1px solid #e4e6e9">Sende</td><td style="padding:6px 8px;border-bottom:1px solid #e4e6e9">Kaydı incele</td></tr>
+<tr><td style="padding:6px 8px;border-bottom:1px solid #e4e6e9;white-space:nowrap">1 Ara 19:23</td><td style="padding:6px 8px;border-bottom:1px solid #e4e6e9">Robo · Issue #210068 · PR #210151 · CI başarısız</td><td style="padding:6px 8px;border-bottom:1px solid #e4e6e9">Sende</td><td style="padding:6px 8px;border-bottom:1px solid #e4e6e9">CI düzeltmesi iste</td></tr>
+<tr><td style="padding:6px 8px;border-bottom:1px solid #e4e6e9;white-space:nowrap">1 Ara 01:55</td><td style="padding:6px 8px;border-bottom:1px solid #e4e6e9">Robo · Issue #209593 · PR #209670 · CI geçti</td><td style="padding:6px 8px;border-bottom:1px solid #e4e6e9">Maintainer'da</td><td style="padding:6px 8px;border-bottom:1px solid #e4e6e9">PR'ı aç (sessiz)</td></tr>
+<tr><td style="padding:6px 8px;border-bottom:1px solid #e4e6e9;white-space:nowrap">27 Kas 16:40</td><td style="padding:6px 8px;border-bottom:1px solid #e4e6e9">Yerel ajan · #206691 · Tur 1 bitti, PR yok</td><td style="padding:6px 8px;border-bottom:1px solid #e4e6e9">Sende</td><td style="padding:6px 8px;border-bottom:1px solid #e4e6e9">Doğrulamayı başlat</td></tr>
+</tbody>
+</table>
+</section>
+<section style="display:flex;flex-direction:column;gap:10px">
+<h2 style="margin:0;font-size:18px">Üç temanın ortak kuralları</h2>
+<ul style="margin:0;padding-left:20px;font-size:14px;line-height:1.6;color:#3d444d">
+<li><strong>Kartın ilk satırı:</strong> sıra rozeti (simge + metin) · sahip · issue/PR numarası · açılış zamanı.</li>
+<li><strong>Tek baskın düğme</strong> kartta; geri kalanlar “İşlemler ▾” menüsünde üç grupta: Aç / Gönder / Kaldır.</li>
+<li><strong>Arşivle</strong> kartı listeden kaldırır, diske dokunmaz. <strong>Çalışmayı temizle</strong> çalışma ağacını siler; ayrı grupta, onay penceresiyle.</li>
+<li><strong>Mesaj gönderen</strong> her düğmenin yanında “1 mesaj gönderir” etkisi yazar; okuma eylemleri “göndermez” der. <span style="color:#8a5a00;font-weight:600">ÖNERİ</span></li>
+<li><strong>Bayat veri:</strong> PR bilgisi her yerde “son kontrol · hangi commit için” ile birlikte gösterilir.</li>
+</ul>
+</section>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1400,"height":1600}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

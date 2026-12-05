@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>C+ · Robo satırı aynı düzende</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#0f766e}a:hover{color:#115e59}
+button{font-family:inherit;cursor:pointer}
+td,th{padding:4px;vertical-align:middle;border-top:1px solid #e7e5e4;text-align:left}
+</style>
+</helmet>
+<div style="width:370px;height:650px;box-sizing:border-box;background:#fafaf9;color:#1c1917;font-family:'Segoe UI Variable Small','Segoe UI',system-ui,sans-serif;font-size:12px;font-variant-numeric:tabular-nums;display:flex;flex-direction:column;border:1px solid #d6d3d1;overflow:hidden">
+
+<header style="height:36px;flex:none;display:flex;align-items:center;gap:6px;padding:0 4px 0 10px;background:#f5f5f4;border-bottom:1px solid #d6d3d1">
+<strong style="font-size:13px">PR Radar</strong>
+<span style="color:#57534e">2 dk</span>
+<span style="flex:1"></span>
+<button style="height:24px;padding:0 8px;border:1px solid #d6d3d1;border-radius:3px;background:#fff;color:#1c1917;font-size:12px">Tümü 3</button>
+<button aria-label="Kapat" style="width:28px;height:28px;border:0;border-radius:3px;background:transparent;color:#1c1917">✕</button>
+</header>
+
+<main role="table" aria-label="İşler" style="flex:1;overflow:hidden;display:flex;flex-direction:column">
+<div role="row" style="display:grid;grid-template-columns:50px minmax(0,1fr);gap:6px;padding:7px 10px;border-bottom:1px solid #e7e5e4">
+<span style="font-weight:700">◆ Sen</span><span style="display:flex;flex-direction:column;gap:1px"><span><strong>#211874</strong> · Robo · teyit yok · 4 Ara</span><span style="color:#57534e">Sonraki: Kaydı incele · 0 mesaj</span></span>
+</div>
+
+<div style="background:#efeeec;border:1px solid #0f766e;margin:4px;border-radius:4px;padding:8px;display:flex;flex-direction:column;gap:8px">
+<div style="display:grid;grid-template-columns:50px minmax(0,1fr);gap:6px">
+<span>◷ Robo</span>
+<span style="display:flex;flex-direction:column;gap:1px"><span><strong>#210068</strong> → PR #210151 · Robo · 1 Ara 19:23:25</span><span style="color:#44403c">runtime.llm transport errors lose session attribution</span></span>
+</div>
+<dl style="margin:0;display:grid;grid-template-columns:40px minmax(0,1fr);gap:3px 8px;background:#fff;border:1px solid #d6d3d1;border-radius:3px;padding:6px 8px;line-height:1.45">
+<dt style="color:#57534e">PR</dt><dd style="margin:0"><strong>Açık · ✓ CI</strong> · kontrol 5 Ara 09:20, <span style="font-family:'Cascadia Mono',Consolas,monospace;font-size:11px">4b07e1d</span></dd>
+<dt style="color:#57534e">Tur</dt><dd style="margin:0"><strong>◷ Robo'nun yanıtı bekleniyor</strong> · 12 dk önce “PR açıklamasını güncelle” istendi</dd>
+</dl>
+<table style="border-collapse:collapse;width:100%">
+<thead><tr style="color:#57534e"><th style="font-weight:600;border-top:0">Eylem</th><th style="font-weight:600;border-top:0">Ne olur</th><th style="font-weight:600;border-top:0;text-align:right">Mesaj</th></tr></thead>
+<tbody>
+<tr><td><button style="min-height:28px;padding:3px 8px;border-radius:3px;border:1px solid #0f766e;background:#fff;color:#115e59;font-size:12px;font-weight:600;text-align:left;width:130px">Son turu incele</button></td><td style="color:#44403c">Sohbet son turda açılır</td><td style="text-align:right;font-weight:700">0</td></tr>
+<tr><td><button style="min-height:28px;padding:3px 8px;border-radius:3px;border:1px solid #a8a29e;background:#fff;color:#1c1917;font-size:12px;text-align:left;width:130px">Bekleyen talimatı gönder…</button></td><td style="color:#44403c">Hazır metin gider</td><td style="text-align:right;font-weight:700">1</td></tr>
+<tr><td><button style="min-height:28px;padding:3px 8px;border-radius:3px;border:1px solid #a8a29e;background:#fff;color:#1c1917;font-size:12px;text-align:left;width:130px">Aynı sohbette takip görevi ver…</button></td><td style="color:#44403c">Yeni görevi sen yazarsın</td><td style="text-align:right;font-weight:700">1</td></tr>
+</tbody>
+</table>
+<div style="background:#fff;border:1px solid #d6d3d1;border-radius:3px;padding:6px 8px;line-height:1.45"><strong>▲ Robo henüz yanıt vermedi.</strong> Göndermek turu bölebilir; iki gönder eylemi de önce metni gösterip sorar.</div>
+</div>
+
+<div role="row" style="display:grid;grid-template-columns:50px minmax(0,1fr);gap:6px;padding:7px 10px;border-bottom:1px solid #e7e5e4;color:#57534e">
+<span>◷ Mnt</span><span style="display:flex;flex-direction:column;gap:1px"><span><strong style="color:#44403c">#206691</strong> → #212040 · ⏸ CI onayı · 27 Kas</span><span>Sonraki: Onay mesajı hazırla · kopyalar</span></span>
+</div>
+</main>
+
+<footer style="height:32px;flex:none;display:flex;align-items:center;gap:8px;padding:0 10px;border-top:1px solid #d6d3d1;background:#f5f5f4;color:#57534e">
+<span>Yanıt gelince sıra sana geçer</span>
+<span style="flex:1"></span>
+<button style="height:24px;padding:0 8px;border-radius:3px;border:1px solid #a8a29e;background:#fff;color:#1c1917;font-size:12px">İşlemler ▾</button>
+</footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":370,"height":650}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>Değerler tablosu ve tercih</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#2f5fb3}a:hover{color:#1d3f7a}
+th,td{padding:8px 10px;text-align:left;vertical-align:top;border-bottom:1px solid #e1e3e6}
+th{font-size:12px;color:#5b6470;font-weight:600}
+code{font-family:"Cascadia Mono",Consolas,monospace;font-size:12px}
+</style>
+</helmet>
+<div style="width:1400px;height:1300px;box-sizing:border-box;padding:48px 64px;background:#f6f6f4;color:#1c1f24;font-family:'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;font-size:13px;line-height:1.45;display:flex;flex-direction:column;gap:24px">
+<h1 style="margin:0;font-size:30px;font-weight:650">Değerler, uygulama notları ve tercih</h1>
+
+<table style="border-collapse:collapse;background:#fff;border:1px solid #dcdfe3;border-radius:8px">
+<thead><tr><th style="width:150px">Konu</th><th>A · Gece paneli</th><th>B · Açık araç</th><th>C · Tarama listesi</th></tr></thead>
+<tbody>
+<tr><td style="font-weight:600">Renk</td>
+<td><code>#14171C</code> zemin · <code>#1B1F26</code> kart · <code>#E7E9EC</code> metin · <code>#A3ABB6</code> ikincil · <code>#7FB2FF</code> baskın düğme · <code>#F5C26B</code> sende · <code>#FF8F87</code> hata</td>
+<td><code>#F3F3F3</code> zemin · <code>#FFFFFF</code> kart · <code>#1B1B1B</code> metin · <code>#5F5F5F</code> ikincil · <code>#005FB8</code> baskın · <code>#FFF4CE</code>/<code>#5C3B00</code> sende · <code>#C42B1C</code> hata</td>
+<td><code>#FAFAF9</code> zemin · <code>#FFFFFF</code> panel · <code>#1C1917</code> metin · <code>#57534E</code> ikincil · <code>#0F766E</code> baskın · siyah ◆ sende · <code>#B91C1C</code> hata</td></tr>
+<tr><td style="font-weight:600">Yazı</td>
+<td>Segoe UI Variable Text · gövde 13 · başlık 14/600 · etiket 11 harf aralıklı · mono Cascadia Mono 12</td>
+<td>Segoe UI Variable Text · gövde 14 · başlık 15–20/600 (Fluent Body/Subtitle) · mono 12</td>
+<td>Segoe UI Variable Small · gövde 12 · tablo rakamları sabit genişlik · mono 11</td></tr>
+<tr><td style="font-weight:600">Boşluk</td>
+<td>4'lük ızgara · kart iç 12 · kartlar arası 8 · kenar 14</td>
+<td>4'lük ızgara · kart iç 12×14 · kartlar arası 8 · kenar 16</td>
+<td>satır 40 (iki satır) · hücre 7×10 · kenar 12</td></tr>
+<tr><td style="font-weight:600">Düğme</td>
+<td>yükseklik 32 · köşe 6 · baskın dolu, ikincil çerçeveli · ikon düğme 32×32</td>
+<td>yükseklik 32 · köşe 4 · Fluent Accent / Standard · ikon düğme 36×32</td>
+<td>yükseklik 28 (dar 26) · köşe 3 · baskın yalnızca seçili satırda</td></tr>
+<tr><td style="font-weight:600">Klavye odağı</td>
+<td>2 px <code>#FFFFFF</code> dış çizgi, 2 px boşluk</td>
+<td>Windows odak görseli: 2 px <code>#1B1B1B</code> + 1 px beyaz iç</td>
+<td>2 px <code>#1C1917</code> dış çizgi, 2 px boşluk</td></tr>
+<tr><td style="font-weight:600">Seçili iş</td>
+<td>2 px <code>#7FB2FF</code> kart çerçevesi</td>
+<td><code>#EBF3FB</code> dolgu + 1 px <code>#005FB8</code></td>
+<td><code>#E6F2F0</code> satır dolgusu + 1 px <code>#0F766E</code></td></tr>
+<tr><td style="font-weight:600">Detay açma</td>
+<td>Kart yerinde açılır, diğerleri tek satıra iner; Esc daraltır. Geniş: liste + detay yan yana.</td>
+<td>Ayrı sayfaya geçer: “← Liste”, ↑↓ ile önceki/sonraki iş. Geniş: liste + beyaz detay paneli.</td>
+<td>Satır yerinde kısa açılır; “Detay ›” sıkışık listeli tam görünüm. Geniş: tablo üstte, detay altta.</td></tr>
+</tbody>
+</table>
+
+<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:28px">
+<section style="display:flex;flex-direction:column;gap:6px">
+<h2 style="margin:0;font-size:17px">Durumlar renksiz de okunur</h2>
+<ul style="margin:0;padding-left:18px;color:#3d444d">
+<li>● / ◆ <strong>Sıra sende</strong> · ◷ <strong>Robo'da / Maintainer'da</strong></li>
+<li>✕ CI başarısız · ✓ CI geçti · ▲ veri eski olabilir · ? gönderim teyidi yok</li>
+<li>Her simgenin yanında metin var; renk yalnızca destekler. Gri tonlamada da “Sıra” sütunu ayırt edilir.</li>
+</ul>
+</section>
+<section style="display:flex;flex-direction:column;gap:6px">
+<h2 style="margin:0;font-size:17px">Windows ölçekleme ve Türkçe metin</h2>
+<ul style="margin:0;padding-left:18px;color:#3d444d">
+<li>Ölçüler WPF birimi (DIP): 456×650, %125'te 570×813, %150'de 684×975 piksel. Simgeler vektör, 1 px çizgiler <code>UseLayoutRounding</code> ile.</li>
+<li>Düğmeler sabit genişlik almaz; en uzun etiket “Dal güncellemesini onayla…” (≈170 DIP). 370'te düğmeler tam genişliğe iner.</li>
+<li>Büyük harf yalnızca küçük etiketlerde ve <code>tr-TR</code> kültürüyle (İŞLEMLER, SIRA); düğmelerde cümle düzeni.</li>
+<li>Kesilen başlıkta üç nokta + tam metin ipucu; komut ve yollar hiç kesilmez, satır kırılır.</li>
+</ul>
+</section>
+<section style="display:flex;flex-direction:column;gap:6px">
+<h2 style="margin:0;font-size:17px">Öneri olarak işaretli yeni etkileşimler</h2>
+<ul style="margin:0;padding-left:18px;color:#3d444d">
+<li>“Sıra: Sende / Robo'da / Maintainer'da” rozeti ve “Sende” filtresi</li>
+<li>Her eylemin yanında etkisi: “göndermez” / “1 mesaj gönderir”</li>
+<li>“Yanıt bekleyen turu takip et” (okur, göndermez)</li>
+<li>CI için iki adımlı akış: düzeltme iste → ayrı onayla dal güncellemesi</li>
+<li>Bayatlık bandı: son kontrol + geçerli commit + “Yenile”</li>
+<li>İşlemler menüsünde Aç / Gönder / Kaldır grupları; Çalışmayı temizle onay penceresiyle</li>
+<li>↑↓ iş seçimi, Enter detay, Esc geri</li>
+</ul>
+</section>
+</div>
+
+<section style="background:#fff;border:1px solid #dcdfe3;border-radius:8px;padding:20px 24px;display:flex;flex-direction:column;gap:8px">
+<h2 style="margin:0;font-size:18px">Günlük iş takibi için tercihim: A · Gece paneli</h2>
+<p style="margin:0;font-size:14px;line-height:1.6;color:#2b3138">HUD'ı günde birkaç kez birkaç saniyeliğine açıyorsun ve listede çoğunlukla 3–8 iş var. Bu kullanımda A en kısa yoldan karara götürüyor. Her kart sırayı, sahibi, numarayı ve tek bir baskın düğmeyi 456 genişlikte kaydırmadan gösteriyor. Koyu zemin, bugünkü kurulumun koyu varsayılanıyla uyumlu; masaüstünde açık kaldığında da göze batmıyor. Vurgu rengi yalnızca baskın düğmede ve “Sende” rozetinde olduğu için göz doğrudan karara gidiyor. Detayın kartın yerinde açılması listeyi kaybettirmiyor; B'nin ayrı sayfası ise her iş için bir “geri” adımı ekliyor. C, 10'dan fazla işi taramak için daha güçlü ama 12 punto ve satıra gizlenen düğmeler kısa bakışta yavaşlatıyor. Önerim A'yı temel almak ve C'nin iki parçasını eklemek: dar pencerede “Mesaj: 0/1” etki sütunu, geniş pencerede de tablo görünümü (iş sayısı 10'u aşınca kullanıcıya sunulabilir).</p>
+</section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1400,"height":1300}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>B · Dar pencere</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#005fb8}a:hover{color:#003e7a}
+button{font-family:inherit;cursor:pointer}
+</style>
+</helmet>
+<div style="width:370px;height:650px;box-sizing:border-box;background:#f3f3f3;color:#1b1b1b;font-family:'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;font-size:14px;display:flex;flex-direction:column;border:1px solid #d1d1d1;overflow:hidden">
+
+<header style="height:44px;flex:none;display:flex;align-items:center;gap:4px;padding:0 6px">
+<button style="height:32px;padding:0 10px;border:0;border-radius:4px;background:transparent;color:#1b1b1b;font-size:14px">← Liste</button>
+<span style="color:#5f5f5f;font-size:13px">1 / 4</span>
+<span style="flex:1"></span>
+<button aria-label="Kapat" style="width:36px;height:32px;border:0;border-radius:4px;background:transparent;color:#1b1b1b">✕</button>
+</header>
+
+<main style="flex:1;overflow:hidden;padding:0 14px 12px;display:flex;flex-direction:column;gap:12px">
+<div style="display:flex;flex-direction:column;gap:4px">
+<div style="display:flex;gap:6px;align-items:center;font-size:12px;flex-wrap:wrap"><span style="background:#fff4ce;color:#5c3b00;border:1px solid #e8d48a;border-radius:4px;padding:0 6px;font-weight:600">● Sıra sende</span><span style="color:#424242">Robo · Issue #211874</span></div>
+<h1 style="margin:0;font-size:16px;font-weight:600;line-height:1.35">sessions_spawn: remote repository seçeneği</h1>
+<span style="color:#5f5f5f;font-size:12px">Açılış 4 Ara 2026 10:12:08 (+03:00)</span>
+</div>
+
+<div role="status" style="background:#fff;border:1px solid #e5e5e5;border-radius:6px;padding:10px 12px;display:flex;flex-direction:column;gap:4px;font-size:13px;line-height:1.45">
+<span style="font-weight:600">? Gönderim teyidi yok</span>
+<span style="color:#424242">Görev metni 10:12'de hazırlandı. Robo sohbetinde karşılığı henüz görülmedi; iki kez göndermemek için önce kaydı incele.</span>
+</div>
+
+<div style="display:flex;flex-direction:column;gap:8px">
+<span style="font-size:12px;color:#5f5f5f;font-weight:600">Ne olacağını görerek seç</span>
+<button style="text-align:left;border:0;border-radius:6px;background:#005fb8;color:#fff;padding:10px 12px;display:flex;flex-direction:column;gap:2px;outline:2px solid #1b1b1b;outline-offset:2px">
+<span style="font-size:14px;font-weight:600">Kaydı incele</span>
+<span style="font-size:12px;color:#dcebf9">Kayıtlı sohbeti açar · mesaj göndermez</span>
+</button>
+<button style="text-align:left;border:1px solid #d1d1d1;border-radius:6px;background:#fff;color:#1b1b1b;padding:10px 12px;display:flex;flex-direction:column;gap:2px">
+<span style="font-size:14px">Bekleyen talimatı gönder…</span>
+<span style="font-size:12px;color:#5f5f5f">Sohbete 1 mesaj gönderir · önce metni gösterir</span>
+</button>
+<button style="text-align:left;border:1px solid #d1d1d1;border-radius:6px;background:#fff;color:#1b1b1b;padding:10px 12px;display:flex;flex-direction:column;gap:2px">
+<span style="font-size:14px">Yanıt bekleyen turu takip et <span style="border:1px dashed #8a5a00;color:#8a5a00;border-radius:3px;padding:0 4px;font-size:10px;font-weight:700;vertical-align:2px">ÖNERİ</span></span>
+<span style="font-size:12px;color:#5f5f5f">Sohbeti okumaya devam eder · mesaj göndermez</span>
+</button>
+</div>
+</main>
+
+<footer style="height:52px;flex:none;display:flex;align-items:center;gap:8px;padding:0 14px;border-top:1px solid #e0e0e0;background:#f9f9f9">
+<button style="height:32px;padding:0 12px;border-radius:4px;border:1px solid #d1d1d1;background:#fff;color:#1b1b1b;font-size:13px">Görev metnini kopyala</button>
+<span style="flex:1"></span>
+<button style="height:32px;padding:0 12px;border-radius:4px;border:1px solid #d1d1d1;background:#fff;color:#1b1b1b;font-size:13px">İşlemler ▾</button>
+</footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":370,"height":650}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

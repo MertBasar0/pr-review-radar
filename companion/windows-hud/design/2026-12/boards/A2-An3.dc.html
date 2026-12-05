@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>A+ · An 3 · CI onay bekliyor</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#9cc3ff}a:hover{color:#c9ddff}
+button{font-family:inherit;cursor:pointer}
+td{padding:4px 6px;vertical-align:top;border-top:1px solid #2c333e}
+</style>
+</helmet>
+<div style="width:370px;height:650px;box-sizing:border-box;background:#14171c;color:#e7e9ec;font-family:'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;font-size:13px;display:flex;flex-direction:column;border:1px solid #2c333e;overflow:hidden">
+
+<header style="height:44px;flex:none;display:flex;align-items:center;gap:6px;padding:0 6px 0 12px;border-bottom:1px solid #2c333e">
+<strong style="font-size:14px">PR Radar</strong>
+<span style="color:#a3abb6">· 2 dk önce</span>
+<span style="flex:1"></span>
+<button aria-label="Yenile" style="width:32px;height:32px;border:0;border-radius:6px;background:transparent;color:#c4cad3">↻</button>
+<button aria-label="Kapat" style="width:32px;height:32px;border:0;border-radius:6px;background:transparent;color:#c4cad3">✕</button>
+</header>
+
+<main style="flex:1;overflow:hidden;padding:8px 12px">
+<article style="height:100%;box-sizing:border-box;background:#1b1f26;border:2px solid #7fb2ff;border-radius:8px;display:flex;flex-direction:column;overflow:hidden">
+<div style="padding:10px 11px 8px;display:flex;flex-direction:column;gap:4px;border-bottom:1px solid #2c333e">
+<div style="display:flex;align-items:center;gap:6px;font-size:12px"><span style="border:1px solid #3a424e;color:#c4cad3;border-radius:4px;padding:0 6px">◷ Maintainer'da</span><span style="color:#c4cad3">Yerel · #206691 → PR #212040</span></div>
+<div style="font-size:14px;font-weight:600">Lehçe Ready/Running/Done etiketleri</div>
+<div style="color:#8b94a0;font-size:12px">Açılış 27 Kas 2026 16:40:27 (+03:00) · Tur 1–3</div>
+</div>
+
+<div style="padding:10px 11px;display:flex;flex-direction:column;gap:9px">
+<div style="font-size:12px;color:#c4cad3;line-height:1.5">Gönderildi 5 Ara 10:58 · <span style="font-family:'Cascadia Mono',Consolas,monospace;color:#e7e9ec;user-select:text">9e41c27</span> → fix/206691-pl-labels</div>
+
+<div style="background:#171a20;border:1px solid #2c333e;border-radius:6px;padding:8px 10px;display:flex;flex-direction:column;gap:4px">
+<div style="display:flex;align-items:center;gap:8px"><strong>⏸ CI koşusu onay bekliyor</strong><span style="flex:1"></span><a href="#" style="font-size:12px">Koşuyu aç ↗</a></div>
+<div style="font-size:12px;color:#c4cad3;line-height:1.5"><strong style="color:#e7e9ec">Harekete geçecek:</strong> maintainer, fork koşusunu onaylar.<br><strong style="color:#e7e9ec">Sen:</strong> istersen kısa bir hatırlatma yazabilirsin.</div>
+</div>
+
+<div style="display:flex;flex-direction:column;gap:3px">
+<button style="height:34px;border-radius:6px;border:1px solid #7fb2ff;background:transparent;color:#cfe0ff;font-weight:600;font-size:13px">Onay mesajı hazırla</button>
+<span style="color:#a3abb6;font-size:12px">Metni panoya kopyalar. Hiçbir yere göndermez.</span>
+</div>
+<div style="background:#0f1216;border:1px dashed #3a424e;border-radius:6px;padding:7px 9px;font-size:12px;line-height:1.5;color:#c4cad3;user-select:text">Merhaba @bakimci, istediğin değişikliği 9e41c27 ile ekledim. Fork CI koşusunu onaylayabilir misin? Teşekkürler.</div>
+
+<div style="color:#a3abb6;font-size:11px;letter-spacing:.06em;margin-top:2px">CI BİTİNCE SONRAKİ EYLEM · AÇIK BULGU ŞİMDİ 0</div>
+<table style="border-collapse:collapse;font-size:12px;width:100%">
+<tbody>
+<tr style="background:#1f2633"><td style="color:#7fd6a4;white-space:nowrap">✓ · bulgu yok</td><td><strong>Yeniden inceleme iste</strong> <span style="color:#8b94a0">· GitHub'a 1 istek</span></td></tr>
+<tr><td style="color:#7fd6a4;white-space:nowrap">✓ · bulgu var</td><td>Yerel ajana düzelttir</td></tr>
+<tr><td style="color:#ff8f87;white-space:nowrap">✕</td><td>Yerel ajana CI'ı düzelttir</td></tr>
+</tbody>
+</table>
+</div>
+</article>
+</main>
+
+<footer style="height:40px;flex:none;display:flex;align-items:center;gap:8px;padding:0 12px;border-top:1px solid #2c333e;font-size:12px;color:#a3abb6">
+<button style="height:28px;padding:0 10px;border-radius:6px;border:1px solid #2c333e;background:transparent;color:#e7e9ec;font-size:12px">İşlemler ▾</button>
+<span style="flex:1"></span>
+<span>CI sonucu gelince kart kendini günceller</span>
+</footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":370,"height":650}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>C+ · An 1 · Değişiklik istendi</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#0f766e}a:hover{color:#115e59}
+button{font-family:inherit;cursor:pointer}
+td,th{padding:4px;vertical-align:middle;border-top:1px solid #e7e5e4;text-align:left}
+</style>
+</helmet>
+<div style="width:370px;height:650px;box-sizing:border-box;background:#fafaf9;color:#1c1917;font-family:'Segoe UI Variable Small','Segoe UI',system-ui,sans-serif;font-size:12px;font-variant-numeric:tabular-nums;display:flex;flex-direction:column;border:1px solid #d6d3d1;overflow:hidden">
+
+<header style="height:36px;flex:none;display:flex;align-items:center;gap:6px;padding:0 4px 0 10px;background:#f5f5f4;border-bottom:1px solid #d6d3d1">
+<strong style="font-size:13px">PR Radar</strong>
+<span style="color:#57534e">1 dk</span>
+<span style="flex:1"></span>
+<button style="height:24px;padding:0 8px;border:1px solid #1c1917;border-radius:3px;background:#1c1917;color:#fafaf9;font-size:12px">Sende 2</button>
+<button aria-label="Kapat" style="width:28px;height:28px;border:0;border-radius:3px;background:transparent;color:#1c1917">✕</button>
+</header>
+
+<main role="table" aria-label="İşler" style="flex:1;overflow:hidden;display:flex;flex-direction:column">
+<div role="row" style="display:grid;grid-template-columns:50px minmax(0,1fr);gap:6px;padding:7px 10px;border-bottom:1px solid #e7e5e4">
+<span style="font-weight:700">◆ Sen</span><span style="display:flex;flex-direction:column;gap:1px"><span><strong>#211874</strong> · Robo · teyit yok · 4 Ara</span><span style="color:#57534e">Sonraki: Kaydı incele · 0 mesaj</span></span>
+</div>
+<div role="row" style="display:grid;grid-template-columns:50px minmax(0,1fr);gap:6px;padding:7px 10px;border-bottom:1px solid #e7e5e4;color:#57534e">
+<span>◷ Robo</span><span style="display:flex;flex-direction:column;gap:1px"><span><strong style="color:#44403c">#210068</strong> → #210151 · yanıt bekleniyor · 1 Ara</span><span>Sonraki: Son turu incele · 0 mesaj</span></span>
+</div>
+
+<div style="background:#e6f2f0;border:1px solid #0f766e;margin:4px;border-radius:4px;padding:8px;display:flex;flex-direction:column;gap:8px">
+<div style="display:grid;grid-template-columns:50px minmax(0,1fr);gap:6px">
+<span style="font-weight:700">◆ Sen</span>
+<span style="display:flex;flex-direction:column;gap:1px"><span><strong>#206691</strong> → PR #212040 · Yerel · 27 Kas 16:40:27</span><span style="color:#44403c">Lehçe Ready/Running/Done etiketleri</span></span>
+</div>
+<dl style="margin:0;display:grid;grid-template-columns:62px minmax(0,1fr);gap:3px 8px;background:#fff;border:1px solid #d6d3d1;border-radius:3px;padding:6px 8px">
+<dt style="color:#57534e">Olay</dt><dd style="margin:0">✎ @bakimci değişiklik istedi · 5 Ara 09:41</dd>
+<dt style="color:#57534e">Paralel</dt><dd style="margin:0">◷ Tur 2 doğrulanıyor · 10:02'den beri</dd>
+<dt style="color:#57534e">Yer</dt><dd style="margin:0;font-family:'Cascadia Mono',Consolas,monospace;font-size:11px;user-select:text">src/ui/workboard/status-labels.ts:42</dd>
+</dl>
+<div style="background:#fff;border:1px solid #0f766e;border-radius:3px;padding:6px 8px;line-height:1.5;user-select:text">Lehçe eşlemesi sabit dizide kalmış. Etiketleri <span style="font-family:'Cascadia Mono',Consolas,monospace;font-size:11px">statusCatalog.pl</span> üzerinden okuyalım, yoksa katalog güncellemesi bu ekrana yansımaz. <a href="#">GitHub ↗</a></div>
+<table style="border-collapse:collapse;width:100%">
+<thead><tr style="color:#57534e"><th style="font-weight:600;border-top:0">Eylem</th><th style="font-weight:600;border-top:0">Ne olur</th><th style="font-weight:600;border-top:0;text-align:right">Mesaj</th></tr></thead>
+<tbody>
+<tr><td><button style="min-height:28px;padding:3px 8px;border-radius:3px;border:0;background:#0f766e;color:#fff;font-size:12px;font-weight:600;text-align:left;width:120px;outline:2px solid #1c1917;outline-offset:2px">Takip işi olarak kaydet</button></td><td style="color:#44403c">Yorum karta eklenir</td><td style="text-align:right;font-weight:700">0</td></tr>
+<tr style="color:#78716c"><td><button disabled="" style="min-height:28px;padding:3px 8px;border-radius:3px;border:1px dashed #a8a29e;background:transparent;color:#78716c;font-size:12px;text-align:left;width:120px;cursor:default">Yerel ajana düzelttir</button></td><td>Tur 2 bitince açılır</td><td style="text-align:right">—</td></tr>
+</tbody>
+</table>
+<div style="display:flex;gap:6px"><span style="flex:1"></span><button style="height:26px;padding:0 8px;border-radius:3px;border:1px solid #a8a29e;background:#fff;color:#1c1917;font-size:12px">İşlemler ▾</button></div>
+</div>
+</main>
+
+<footer style="height:32px;flex:none;display:flex;align-items:center;gap:8px;padding:0 10px;border-top:1px solid #d6d3d1;background:#f5f5f4;color:#57534e">
+<span>◆ sende · ◷ başkasında · ✎ istek</span>
+<span style="flex:1"></span>
+<span>Esc daraltır</span>
+</footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":370,"height":650}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>C · Geniş pencere</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#0f766e}a:hover{color:#115e59}
+button{font-family:inherit;cursor:pointer}
+th,td{padding:7px 10px;text-align:left;border-bottom:1px solid #e7e5e4;vertical-align:top}
+th{font-size:11px;font-weight:600;letter-spacing:.04em;color:#57534e;background:#f5f5f4}
+</style>
+</helmet>
+<div style="width:1180px;height:720px;box-sizing:border-box;background:#fafaf9;color:#1c1917;font-family:'Segoe UI Variable Small','Segoe UI',system-ui,sans-serif;font-size:12px;font-variant-numeric:tabular-nums;display:flex;flex-direction:column;border:1px solid #d6d3d1;overflow:hidden">
+
+<header style="height:36px;flex:none;display:flex;align-items:center;gap:8px;padding:0 6px 0 12px;background:#f5f5f4;border-bottom:1px solid #d6d3d1">
+<strong style="font-size:13px">PR Radar</strong>
+<span style="color:#57534e">@mertbasar0 · 4 dk önce</span>
+<span style="flex:1"></span>
+<button style="height:24px;padding:0 8px;border:1px solid #1c1917;border-radius:3px;background:#1c1917;color:#fafaf9;font-size:12px">Sende 3</button>
+<button style="height:24px;padding:0 8px;border:1px solid #d6d3d1;border-radius:3px;background:#fff;color:#1c1917;font-size:12px">Bekleyen 1</button>
+<button style="height:24px;padding:0 8px;border:1px solid #d6d3d1;border-radius:3px;background:#fff;color:#1c1917;font-size:12px">Tümü 4</button>
+<button aria-label="Yenile" style="width:28px;height:28px;border:0;border-radius:3px;background:transparent;color:#1c1917">↻</button>
+<button aria-label="Kapat" style="width:28px;height:28px;border:0;border-radius:3px;background:transparent;color:#1c1917">✕</button>
+</header>
+
+<table style="flex:none;border-collapse:collapse;width:100%">
+<thead><tr><th style="width:70px">SIRA</th><th style="width:96px">İŞ</th><th>BAŞLIK</th><th style="width:84px">SAHİP</th><th style="width:96px">PR · CI</th><th style="width:150px">SON KONTROL</th><th style="width:170px">SONRAKİ EYLEM</th><th style="width:110px">AÇILIŞ ↓</th></tr></thead>
+<tbody>
+<tr><td style="font-weight:700">◆ Sen</td><td><strong>#211874</strong></td><td>sessions_spawn: remote repository seçeneği</td><td>Robo</td><td style="color:#57534e">PR yok</td><td style="color:#57534e">? gönderim teyidi yok</td><td>Kaydı incele</td><td style="color:#57534e">4 Ara 10:12</td></tr>
+<tr><td style="font-weight:700">◆ Sen</td><td><strong>#210068</strong></td><td>runtime.llm transport errors lose session attribution…</td><td>Robo</td><td>#210151 · <span style="color:#b91c1c;font-weight:600">✕</span></td><td>▲ 1 Ara 22:23 · fa92249</td><td>CI düzeltmesi iste</td><td style="color:#57534e">1 Ara 19:23</td></tr>
+<tr style="color:#57534e"><td>◷ Mnt</td><td><strong style="color:#44403c">#209593</strong></td><td>[Bug]: Cron trigger timeout hides whether exec was waiting…</td><td>Robo</td><td>#209670 · ✓</td><td>1 Ara 03:31 · d690d0d</td><td>İnceleme bekleniyor</td><td>1 Ara 01:55</td></tr>
+<tr style="background:#e6f2f0;outline:1px solid #0f766e;outline-offset:-1px"><td style="font-weight:700">◆ Sen</td><td><strong>#206691</strong></td><td>Lehçe Ready/Running/Done etiketleri</td><td>Yerel ajan</td><td style="color:#57534e">PR yok</td><td style="color:#57534e">Tur 1 bitti</td><td>Doğrulamayı başlat</td><td style="color:#57534e">27 Kas 16:40</td></tr>
+</tbody>
+</table>
+
+<section aria-label="Seçili iş" style="flex:1;min-height:0;border-top:2px solid #d6d3d1;margin-top:10px;background:#fff;padding:14px 16px;display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr) 230px;gap:20px;overflow:hidden">
+<div style="display:flex;flex-direction:column;gap:8px;min-width:0">
+<div style="display:flex;gap:8px;align-items:center;font-size:12px"><span style="font-weight:700">◆ Sende</span><span style="color:#44403c">Yerel ajan · openclaw/openclaw #206691 · PR yok</span></div>
+<h1 style="margin:0;font-size:15px;font-weight:600">Lehçe Ready/Running/Done etiketleri semantik olarak ayrıştırıldı</h1>
+<span style="color:#57534e">Açılış 27 Kas 2026 16:40:27 (+03:00) · Geçmiş: Tur 1 tamamlandı</span>
+<span style="color:#57534e;font-weight:600;margin-top:4px">AJANIN SON YANITI</span>
+<div style="background:#fafaf9;border:1px solid #e7e5e4;border-radius:3px;padding:10px 12px;line-height:1.6;font-size:13px;user-select:text;display:flex;flex-direction:column;gap:6px">
+<p style="margin:0">Lehçe Ready/Running/Done etiketleri semantik olarak ayrıştırıldı; katalog birim regresyonu ve gerçek Workboard kolonlarını kapsayan browser regresyonu eklendi.</p>
+<p style="margin:0">Yerel aday commit pinned base üzerinde hazırlandı. PR açmadım; Git doğrulaması sonrası karar sende.</p>
+</div>
+</div>
+<div style="display:flex;flex-direction:column;gap:8px;min-width:0">
+<span style="color:#57534e;font-weight:600">DOĞRULAMA NEDEN BEKLİYOR</span>
+<p style="margin:0;line-height:1.5;font-size:13px">Aday commit hazır; Git doğrulaması henüz çalışmadı. Yerel kontrol, hiçbir şey göndermez.</p>
+<dl style="margin:0;display:grid;grid-template-columns:84px minmax(0,1fr);gap:4px 8px">
+<dt style="color:#57534e">Aday commit</dt><dd style="margin:0;font-family:'Cascadia Mono',Consolas,monospace;font-size:11px;word-break:break-all;user-select:text">3c8e1f0a9b27d4e65f1a0c83b7e2d9f4a61b05c7</dd>
+<dt style="color:#57534e">Pinned base</dt><dd style="margin:0;font-family:'Cascadia Mono',Consolas,monospace;font-size:11px;word-break:break-all;user-select:text">a142f196aa1a766ef6f2038b36b2ed0750493ce2</dd>
+<dt style="color:#57534e">Çalışma yolu</dt><dd style="margin:0;font-family:'Cascadia Mono',Consolas,monospace;font-size:11px;word-break:break-all;user-select:text">E:\pr-review-radar\work\openclaw-206691</dd>
+</dl>
+<div style="background:#fafaf9;border:1px solid #e7e5e4;border-radius:3px;padding:6px 8px;font-family:'Cascadia Mono',Consolas,monospace;font-size:11px;line-height:1.5;white-space:pre-wrap;word-break:break-all;user-select:text">git -C E:\pr-review-radar\work\openclaw-206691 diff --check a142f196aa1a HEAD</div>
+<span style="color:#57534e">Kimlikler ve yol örnektir.</span>
+</div>
+<div style="display:flex;flex-direction:column;gap:8px">
+<span style="color:#57534e;font-weight:600">EYLEM</span>
+<button style="height:32px;border-radius:3px;border:0;background:#0f766e;color:#fff;font-size:13px;font-weight:600">Doğrulamayı başlat</button>
+<span style="color:#57534e">yerel · 0 mesaj</span>
+<button style="height:28px;border-radius:3px;border:1px solid #a8a29e;background:#fff;color:#1c1917;font-size:12px;margin-top:6px">Cevabı aç</button>
+<button style="height:28px;border-radius:3px;border:1px solid #a8a29e;background:#fff;color:#1c1917;font-size:12px">İşlemler ▾</button>
+<span style="color:#57534e;line-height:1.5;margin-top:6px">Arşivle: listeden kaldırır, klasör kalır.<br>Çalışmayı temizle: klasörü siler, onay ister.</span>
+</div>
+</section>
+
+<footer style="height:32px;flex:none;display:flex;align-items:center;gap:8px;padding:0 12px;border-top:1px solid #d6d3d1;background:#f5f5f4;color:#57534e">
+<span>◆ sende · ◷ başkasında · ✕ başarısız · ✓ geçti · ▲ veri eski · ? teyit yok</span>
+<span style="flex:1"></span>
+<span>↑↓ satır · Enter detay · Ctrl+Alt+R</span>
+</footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1180,"height":720}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

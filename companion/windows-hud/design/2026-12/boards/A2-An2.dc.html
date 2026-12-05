@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>A+ · An 2 · Düzeltme hazır</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#9cc3ff}a:hover{color:#c9ddff}
+button{font-family:inherit;cursor:pointer}
+</style>
+</helmet>
+<div style="width:370px;height:650px;box-sizing:border-box;background:#14171c;color:#e7e9ec;font-family:'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;font-size:13px;display:flex;flex-direction:column;border:1px solid #2c333e;overflow:hidden;position:relative">
+
+<header style="height:44px;flex:none;display:flex;align-items:center;gap:6px;padding:0 6px 0 12px;border-bottom:1px solid #2c333e">
+<strong style="font-size:14px">PR Radar</strong>
+<span style="color:#a3abb6">· az önce</span>
+<span style="flex:1"></span>
+<button aria-label="Kapat" style="width:32px;height:32px;border:0;border-radius:6px;background:transparent;color:#c4cad3">✕</button>
+</header>
+
+<main style="flex:1;overflow:hidden;padding:8px 12px">
+<article style="height:100%;box-sizing:border-box;background:#1b1f26;border:2px solid #7fb2ff;border-radius:8px;display:flex;flex-direction:column;overflow:hidden">
+<div style="padding:10px 11px 8px;display:flex;flex-direction:column;gap:4px;border-bottom:1px solid #2c333e">
+<div style="display:flex;align-items:center;gap:6px;font-size:12px"><span style="background:#3a2f17;color:#f5c26b;border-radius:4px;padding:1px 6px;font-weight:600">● Sıra sende</span><span style="color:#c4cad3">Yerel · #206691 → PR #212040</span></div>
+<div style="font-size:14px;font-weight:600">Lehçe Ready/Running/Done etiketleri</div>
+<div style="color:#e7e9ec">✓ Tur 3 düzeltmeyi hazırladı · @bakimci'nin yorumu</div>
+</div>
+<div style="padding:10px 11px;display:flex;flex-direction:column;gap:8px">
+<div style="display:flex;justify-content:space-between;color:#a3abb6;font-size:11px;letter-spacing:.06em"><span>DOSYA FARKI · 2 DOSYA</span><span style="letter-spacing:0">+18 −9</span></div>
+<div style="display:flex;flex-direction:column;gap:2px;font-family:'Cascadia Mono',Consolas,monospace;font-size:11px">
+<div style="display:flex;gap:8px"><span style="flex:1;color:#d6dbe2">src/ui/workboard/status-labels.ts</span><span style="color:#7fd6a4">+11</span><span style="color:#ff8f87">−9</span></div>
+<div style="display:flex;gap:8px"><span style="flex:1;color:#d6dbe2">src/ui/workboard/status-labels.test.ts</span><span style="color:#7fd6a4">+7</span><span style="color:#8b94a0">−0</span></div>
+</div>
+<div style="background:#0f1216;border:1px solid #2c333e;border-radius:6px;padding:6px 8px;font-family:'Cascadia Mono',Consolas,monospace;font-size:11px;line-height:1.5;white-space:pre;overflow:hidden;user-select:text"><span style="color:#ff8f87">− const PL = ["Gotowe", "W toku", "Zrobione"];</span>
+<span style="color:#7fd6a4">+ const PL = statusCatalog.pl;</span></div>
+<div style="display:flex;justify-content:space-between;color:#a3abb6;font-size:11px;letter-spacing:.06em"><span>TEST · 14 ✓ · 0 ✕</span><span style="letter-spacing:0">çıkış kodu 0</span></div>
+<div style="font-family:'Cascadia Mono',Consolas,monospace;font-size:11px;color:#d6dbe2;word-break:break-all;user-select:text">pnpm test src/ui/workboard/status-labels.test.ts</div>
+</div>
+</article>
+</main>
+
+<div aria-hidden="true" style="position:absolute;left:0;top:0;right:0;bottom:0;background:rgba(5,7,10,.45)"></div>
+<div role="dialog" aria-label="PR dalını güncelle" style="position:absolute;left:8px;right:8px;bottom:8px;background:#222833;border:1px solid #4a5464;border-radius:10px;box-shadow:0 -8px 24px rgba(0,0,0,.5);padding:14px;display:flex;flex-direction:column;gap:10px">
+<strong style="font-size:15px">PR dalını güncelle?</strong>
+<dl style="margin:0;display:grid;grid-template-columns:78px minmax(0,1fr);gap:5px 8px;font-size:12px">
+<dt style="color:#a3abb6">Commit</dt><dd style="margin:0;user-select:text"><span style="font-family:'Cascadia Mono',Consolas,monospace">9e41c27</span> Lehçe etiketleri katalogdan oku</dd>
+<dt style="color:#a3abb6">Hedef dal</dt><dd style="margin:0;font-family:'Cascadia Mono',Consolas,monospace;word-break:break-all;user-select:text">mertbasar0:fix/206691-pl-labels</dd>
+<dt style="color:#a3abb6">PR</dt><dd style="margin:0">#212040 → openclaw:main</dd>
+<dt style="color:#a3abb6">Gönderim</dt><dd style="margin:0">İleri sarma, force-push yok</dd>
+<dt style="color:#a3abb6">Sonrası</dt><dd style="margin:0;color:#c4cad3">Yeni CI koşusu başlar; fork olduğu için maintainer onayı gerekebilir.</dd>
+</dl>
+<div style="display:flex;gap:8px;justify-content:flex-end">
+<button style="height:32px;padding:0 14px;border-radius:6px;border:1px solid #3a424e;background:transparent;color:#e7e9ec;font-size:13px">Vazgeç</button>
+<button style="height:32px;padding:0 14px;border-radius:6px;border:0;background:#7fb2ff;color:#0d1626;font-weight:600;font-size:13px;outline:2px solid #ffffff;outline-offset:2px">Dalı güncelle</button>
+</div>
+<span style="color:#8b94a0;font-size:11px">“PR dalını güncelle…” ile açıldı · Esc kapatır, hiçbir şey gönderilmez</span>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":370,"height":650}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

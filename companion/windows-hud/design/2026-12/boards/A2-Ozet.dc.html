@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>A+ · Değişen bileşenler ve taşınacaklar</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#2f5fb3}a:hover{color:#1d3f7a}
+th,td{padding:7px 10px;text-align:left;vertical-align:top;border-bottom:1px solid #e1e3e6}
+th{font-size:12px;color:#5b6470;font-weight:600}
+</style>
+</helmet>
+<div style="width:1632px;height:1150px;box-sizing:border-box;padding:40px 48px;background:#f6f6f4;color:#1c1f24;font-family:'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;font-size:13px;line-height:1.45;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:36px;align-content:start">
+
+<div style="display:flex;flex-direction:column;gap:22px">
+<section style="display:flex;flex-direction:column;gap:8px">
+<h1 style="margin:0;font-size:24px;font-weight:650">Kartın sabit iskeleti</h1>
+<p style="margin:0;color:#3d444d">Yerel ajan ve Robo kartı aynı altı satırı kullanır. Dar HUD'da ilk beş satır detayı açmadan karar verdirir.</p>
+<ol style="margin:0;padding-left:20px;line-height:1.7">
+<li><strong>Sıra rozeti</strong> · sahip · issue → PR · açılış</li>
+<li><strong>Başlık</strong> (tek satır, ipucuyla tam metin)</li>
+<li><strong>Olay:</strong> son ne oldu, simge + metin (✎ istek, ✓ hazır, ⏸ onay bekliyor)</li>
+<li><strong>Paralel durum:</strong> aynı anda süren ikinci durum (tur doğrulaması, Robo yanıtı, PR/CI)</li>
+<li><strong>Baskın düğme</strong> + etkisi (“göndermez”, “onay sorar”, “1 mesaj”)</li>
+<li><strong>Sonra:</strong> bu adım bitince ne açılacak</li>
+</ol>
+</section>
+
+<section style="display:flex;flex-direction:column;gap:8px">
+<h2 style="margin:0;font-size:18px">Önceki teslimde çözülenler</h2>
+<ul style="margin:0;padding-left:20px;line-height:1.7;color:#3d444d">
+<li>Tek baskın düğme ve gruplu İşlemler menüsü → <a href="A-Ana.dc.html">A · Ana ekran</a></li>
+<li>Arşivle / Çalışmayı temizle farkı → <a href="A-Ana.dc.html">A · Ana ekran</a> menüsü, <a href="B-Genis.dc.html">B · Geniş</a></li>
+<li>PR bilgisi eski olabilir: son kontrol + commit → <a href="A-Detay.dc.html">A · Genişletilmiş kart</a></li>
+<li>CI düzeltmesi ile dal güncellemesinin ayrı adımlar olması → <a href="A-Detay.dc.html">A · Genişletilmiş kart</a></li>
+<li>Gönderim teyidi yok, eylemlerin etkisi → <a href="A-Dar.dc.html">A · Dar 370</a></li>
+<li>Son yanıt ve doğrulamanın neden beklediği → <a href="A-Genis.dc.html">A · Geniş pencere</a></li>
+<li>Renk, yazı, boşluk, odak değerleri → <a href="Tokenlar.dc.html">Değerler tablosu</a></li>
+</ul>
+</section>
+
+<section style="display:flex;flex-direction:column;gap:8px">
+<h2 style="margin:0;font-size:18px">Bu revizyonda varsaydıklarım</h2>
+<ul style="margin:0;padding-left:20px;line-height:1.7;color:#3d444d">
+<li>Tur sayısı yalnızca geçmiş bilgisi (Tur 1–3); kalan tur gösterilmez.</li>
+<li>Fork'tan gelen commit'in CI koşusunu maintainer onaylar; HUD yalnızca hatırlatma metni hazırlar.</li>
+<li>“Yeniden inceleme iste” GitHub'a tek bir inceleme isteği gönderir, yorum yazmaz.</li>
+<li>PR #212040, @bakimci, commit kimlikleri ve yorum metni örnektir.</li>
+</ul>
+</section>
+</div>
+
+<div style="display:flex;flex-direction:column;gap:22px">
+<section style="display:flex;flex-direction:column;gap:8px">
+<h2 style="margin:0;font-size:18px">A'da değişen ve eklenen bileşenler</h2>
+<table style="border-collapse:collapse;background:#fff;border:1px solid #dcdfe3">
+<thead><tr><th style="width:200px">Bileşen</th><th>Değişiklik</th><th style="width:110px">Ekran</th></tr></thead>
+<tbody>
+<tr><td style="font-weight:600">Sıra rozeti</td><td>Yeni değerler: “Robo'da”, “Maintainer'da”. Sıra başkasındayken baskın düğme dolgusuz çizilir. <em>Öneri</em></td><td><a href="A2-Kapali.dc.html">Kapalı kart</a></td></tr>
+<tr><td style="font-weight:600">Olay + paralel durum satırı</td><td>Kart iki durumu birden anlatır: “değişiklik istendi” + “Tur 2 doğrulanıyor”, “PR açık · ✓ CI” + “Robo yanıtı bekleniyor”. <em>Öneri</em></td><td><a href="A2-Kapali.dc.html">Kapalı kart</a></td></tr>
+<tr><td style="font-weight:600">“Sonra:” satırı</td><td>Bekleyen eylemi ve ne zaman açılacağını söyler. Devre dışı baskın düğme nedeniyle birlikte gösterilir. <em>Öneri</em></td><td><a href="A2-An1.dc.html">An 1</a></td></tr>
+<tr><td style="font-weight:600">Seçili yorum bloğu</td><td>Yazar, dosya:satır, tam metin; seçilebilir ve kopyalanabilir. Çözülmüş yorumlar tek satıra iner. <em>Öneri</em></td><td><a href="A2-An1.dc.html">An 1</a></td></tr>
+<tr><td style="font-weight:600">Takip işi</td><td>Yorum karta kaydedilir; ajana veya GitHub'a gitmez. <em>Öneri</em></td><td><a href="A2-An1.dc.html">An 1</a></td></tr>
+<tr><td style="font-weight:600">Fark + test özeti</td><td>Dosya başına +/−, kısa fark, test komutu ve çıkış kodu. <em>Öneri</em></td><td><a href="A2-An2.dc.html">An 2</a></td></tr>
+<tr><td style="font-weight:600">Dal güncelleme onayı</td><td>Commit, hedef dal, PR, force-push olup olmadığı ve sonrası; Esc hiçbir şey göndermez. <em>Öneri</em></td><td><a href="A2-An2.dc.html">An 2</a></td></tr>
+<tr><td style="font-weight:600">CI koşu kutusu</td><td>Koşu bağlantısı, “Harekete geçecek” ve “Sen” satırları; onay mesajı taslağı. <em>Öneri</em></td><td><a href="A2-An3.dc.html">An 3</a></td></tr>
+<tr><td style="font-weight:600">Koşullu sonraki eylem</td><td>CI sonucu × açık bulgu → sonraki baskın düğme; geçerli satır vurgulu. <em>Öneri</em></td><td><a href="A2-An3.dc.html">An 3</a></td></tr>
+<tr><td style="font-weight:600">Eylem–etki tablosu</td><td>C'den alındı: her eylemin “Ne olur” ve “Mesaj 0/1” sütunu. <em>Öneri</em></td><td><a href="A2-Robo.dc.html">Robo</a></td></tr>
+</tbody>
+</table>
+</section>
+
+<section style="display:flex;flex-direction:column;gap:8px">
+<h2 style="margin:0;font-size:18px">Diğer temalara uygulandı</h2>
+<table style="border-collapse:collapse;background:#fff;border:1px solid #dcdfe3">
+<thead><tr><th style="width:200px">Tema</th><th>Ne taşınır, nasıl görünür</th></tr></thead>
+<tbody>
+<tr><td style="font-weight:600"><a href="B2-Kapali.dc.html">B+ · Açık araç</a></td><td>Aynı altı satır. Dolgusuz baskın düğme = Fluent standart düğme + vurgu çerçevesi. Dal onayı ortada ContentDialog. Paralel durum ayrıntı sayfasında bilgi şeridi; eylemler etkisiyle birlikte seçenek düğmesi. <a href="B2-An1.dc.html">An 1</a> · <a href="B2-An2.dc.html">An 2</a> · <a href="B2-An3.dc.html">An 3</a> · <a href="B2-Robo.dc.html">Robo</a></td></tr>
+<tr><td style="font-weight:600"><a href="C2-Kapali.dc.html">C+ · Tarama listesi</a></td><td>Kapalı satır üç satıra iner: iş · olay ve paralel durum · “Sonraki: eylem · etki”. Düğme yalnızca açılan satırda; eylemler Eylem / Ne olur / Mesaj tablosunda. Dal onayı kompakt diyalog. <a href="C2-An1.dc.html">An 1</a> · <a href="C2-An2.dc.html">An 2</a> · <a href="C2-An3.dc.html">An 3</a> · <a href="C2-Robo.dc.html">Robo</a></td></tr>
+<tr><td style="font-weight:600">Üçünde ortak</td><td>Eylem etiketleri ve etki metinleri, onay diyaloğunun alanları, “Sonra:” satırı ve sıra rozetinin değerleri birebir aynıdır. Yalnızca renk ve yoğunluk değişir.</td></tr>
+</tbody>
+</table>
+</section>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1632,"height":1150}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

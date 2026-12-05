@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>B+ · An 3 · CI onay bekliyor</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#005fb8}a:hover{color:#003e7a}
+button{font-family:inherit;cursor:pointer}
+td{padding:5px 8px;vertical-align:top;border-top:1px solid #e0e0e0}
+</style>
+</helmet>
+<div style="width:370px;height:650px;box-sizing:border-box;background:#f3f3f3;color:#1b1b1b;font-family:'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;font-size:14px;display:flex;flex-direction:column;border:1px solid #d1d1d1;overflow:hidden">
+
+<header style="height:44px;flex:none;display:flex;align-items:center;gap:4px;padding:0 6px">
+<button style="height:32px;padding:0 10px;border:0;border-radius:4px;background:transparent;color:#1b1b1b;font-size:14px">← Liste</button>
+<span style="color:#5f5f5f;font-size:13px">3 / 3</span>
+<span style="flex:1"></span>
+<button aria-label="Kapat" style="width:36px;height:32px;border:0;border-radius:4px;background:transparent;color:#1b1b1b">✕</button>
+</header>
+
+<main style="flex:1;overflow:hidden;padding:0 14px 12px;display:flex;flex-direction:column;gap:10px">
+<div style="display:flex;flex-direction:column;gap:3px">
+<div style="display:flex;gap:6px;align-items:center;font-size:12px"><span style="border:1px solid #bdbdbd;color:#424242;border-radius:4px;padding:0 6px">◷ Maintainer'da</span><span style="color:#424242">Yerel · #206691 → PR #212040</span></div>
+<h1 style="margin:0;font-size:16px;font-weight:600">Lehçe Ready/Running/Done etiketleri</h1>
+<span style="color:#5f5f5f;font-size:12px">Gönderildi 5 Ara 10:58 · <span style="font-family:'Cascadia Mono',Consolas,monospace;user-select:text">9e41c27</span> → fix/206691-pl-labels</span>
+</div>
+
+<div role="status" style="background:#fff;border:1px solid #e0e0e0;border-radius:6px;padding:10px 12px;display:flex;flex-direction:column;gap:6px;font-size:13px;line-height:1.45">
+<div style="display:flex;align-items:center;gap:8px"><strong>⏸ CI koşusu onay bekliyor</strong><span style="flex:1"></span><a href="#" style="font-size:13px">Koşuyu aç ↗</a></div>
+<div style="display:grid;grid-template-columns:118px minmax(0,1fr);gap:3px 8px">
+<span style="color:#5f5f5f">Harekete geçecek</span><span>Maintainer, fork koşusunu onaylar</span>
+<span style="color:#5f5f5f">Sen</span><span>İstersen kısa bir hatırlatma yaz</span>
+</div>
+</div>
+
+<div style="display:flex;flex-direction:column;gap:6px">
+<button style="text-align:left;border:1px solid #005fb8;border-radius:6px;background:#fff;color:#1b1b1b;padding:9px 12px;display:flex;flex-direction:column;gap:2px">
+<span style="font-size:14px;font-weight:600;color:#003e7a">Onay mesajı hazırla</span>
+<span style="font-size:12px;color:#5f5f5f">Metni panoya kopyalar · hiçbir yere göndermez</span>
+</button>
+<div style="background:#f9f9f9;border:1px dashed #bdbdbd;border-radius:6px;padding:8px 10px;font-size:13px;line-height:1.5;user-select:text">Merhaba @bakimci, istediğin değişikliği 9e41c27 ile ekledim. Fork CI koşusunu onaylayabilir misin? Teşekkürler.</div>
+</div>
+
+<div style="display:flex;flex-direction:column;gap:4px">
+<span style="font-size:12px;color:#5f5f5f;font-weight:600">CI bitince sonraki eylem · açık bulgu şimdi 0</span>
+<table style="border-collapse:collapse;font-size:13px;width:100%;background:#fff;border:1px solid #e0e0e0;border-radius:6px">
+<tbody>
+<tr style="background:#ebf3fb"><td style="border-top:0;color:#0e7a0d;white-space:nowrap">✓ · bulgu yok</td><td style="border-top:0"><strong>Yeniden inceleme iste</strong></td></tr>
+<tr><td style="color:#0e7a0d;white-space:nowrap">✓ · bulgu var</td><td>Yerel ajana düzelttir</td></tr>
+<tr><td style="color:#c42b1c;white-space:nowrap">✕</td><td>Yerel ajana CI'ı düzelttir</td></tr>
+</tbody>
+</table>
+</div>
+</main>
+
+<footer style="height:52px;flex:none;display:flex;align-items:center;gap:8px;padding:0 14px;border-top:1px solid #e0e0e0;background:#f9f9f9">
+<span style="color:#5f5f5f;font-size:12px">CI sonucu gelince sayfa güncellenir</span>
+<span style="flex:1"></span>
+<button style="height:32px;padding:0 12px;border-radius:4px;border:1px solid #d1d1d1;background:#fff;color:#1b1b1b;font-size:13px">İşlemler ▾</button>
+</footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":370,"height":650}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

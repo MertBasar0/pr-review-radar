@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>C+ · Kapalı satır, üç an ve Robo</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#0f766e}a:hover{color:#115e59}
+button{font-family:inherit;cursor:pointer}
+</style>
+</helmet>
+<div style="width:1632px;height:480px;box-sizing:border-box;padding:28px 40px;background:#f0efed;color:#1c1917;font-family:'Segoe UI Variable Small','Segoe UI',system-ui,sans-serif;font-size:12px;font-variant-numeric:tabular-nums;display:flex;flex-direction:column;gap:18px">
+<div style="display:flex;justify-content:space-between;align-items:baseline;gap:24px">
+<h1 style="margin:0;font-size:22px;font-weight:600">Dar HUD'da satırı açmadan: kimde, ne olacak</h1>
+<span style="color:#57534e;font-size:13px">Satır genişliği 370. Numaralar ve commit kimlikleri örnektir.</span>
+</div>
+
+<div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:24px">
+
+<div style="display:flex;flex-direction:column;gap:10px">
+<span style="color:#57534e;font-weight:600;letter-spacing:.04em">AN 1 · DEĞİŞİKLİK İSTENDİ</span>
+<div style="width:370px;box-sizing:border-box;background:#fafaf9;border:1px solid #d6d3d1">
+<div role="row" style="display:grid;grid-template-columns:50px minmax(0,1fr);gap:6px;padding:7px 10px">
+<span style="font-weight:700">◆ Sen</span>
+<span style="display:flex;flex-direction:column;gap:2px"><span><strong>#206691</strong> → PR #212040 · Yerel · 27 Kas</span><span>✎ değişiklik istendi · <span style="color:#57534e">◷ Tur 2 doğrulanıyor</span></span><span style="color:#44403c">Sonraki: <strong>Takip işi olarak kaydet</strong> · 0 mesaj</span></span>
+</div>
+</div>
+<p style="margin:0;color:#44403c;line-height:1.5;font-size:13px"><strong style="color:#1c1917">Tıklayınca</strong> satır seçilir ve yerinde açılır; eylem düğmesi ancak açılan satırda belirir. “Yerel ajana düzelttir” doğrulama bitince sonraki eylem olur.</p>
+<a href="C2-An1.dc.html">An 1 detayı ›</a>
+</div>
+
+<div style="display:flex;flex-direction:column;gap:10px">
+<span style="color:#57534e;font-weight:600;letter-spacing:.04em">AN 2 · DÜZELTME HAZIR</span>
+<div style="width:370px;box-sizing:border-box;background:#fafaf9;border:1px solid #d6d3d1">
+<div role="row" style="display:grid;grid-template-columns:50px minmax(0,1fr);gap:6px;padding:7px 10px">
+<span style="font-weight:700">◆ Sen</span>
+<span style="display:flex;flex-direction:column;gap:2px"><span><strong>#206691</strong> → PR #212040 · Yerel · 27 Kas</span><span>✓ düzeltme hazır · 2 dosya · 14 ✓</span><span style="color:#44403c">Sonraki: <strong>PR dalını güncelle…</strong> · onay sorar</span></span>
+</div>
+</div>
+<p style="margin:0;color:#44403c;line-height:1.5;font-size:13px"><strong style="color:#1c1917">Tıklayınca</strong> satır açılır; düğme onay penceresini getirir. Pencerede commit, dal ve force-push görünür, kapatınca hiçbir şey gönderilmez.</p>
+<a href="C2-An2.dc.html">An 2 detayı ›</a>
+</div>
+
+<div style="display:flex;flex-direction:column;gap:10px">
+<span style="color:#57534e;font-weight:600;letter-spacing:.04em">AN 3 · CI ONAY BEKLİYOR</span>
+<div style="width:370px;box-sizing:border-box;background:#fafaf9;border:1px solid #d6d3d1;color:#44403c">
+<div role="row" style="display:grid;grid-template-columns:50px minmax(0,1fr);gap:6px;padding:7px 10px">
+<span>◷ Mnt</span>
+<span style="display:flex;flex-direction:column;gap:2px"><span><strong style="color:#1c1917">#206691</strong> → PR #212040 · Yerel · 27 Kas</span><span>⏸ CI koşusu onay bekliyor · 9e41c27</span><span>Sonraki: <strong>Onay mesajı hazırla</strong> · kopyalar</span></span>
+</div>
+</div>
+<p style="margin:0;color:#44403c;line-height:1.5;font-size:13px"><strong style="color:#1c1917">Tıklayınca</strong> satır açılır; koşu bağlantısı ve rica metni görünür. Sıra başkasındayken satır gri metinle yazılır.</p>
+<a href="C2-An3.dc.html">An 3 detayı ›</a>
+</div>
+
+<div style="display:flex;flex-direction:column;gap:10px">
+<span style="color:#57534e;font-weight:600;letter-spacing:.04em">ROBO · PR AÇIK, YANIT BEKLENİYOR</span>
+<div style="width:370px;box-sizing:border-box;background:#fafaf9;border:1px solid #d6d3d1;color:#44403c">
+<div role="row" style="display:grid;grid-template-columns:50px minmax(0,1fr);gap:6px;padding:7px 10px">
+<span>◷ Robo</span>
+<span style="display:flex;flex-direction:column;gap:2px"><span><strong style="color:#1c1917">#210068</strong> → PR #210151 · Robo · 1 Ara</span><span>PR açık · ✓ CI · ◷ yanıt bekleniyor 12 dk</span><span>Sonraki: <strong>Son turu incele</strong> · 0 mesaj</span></span>
+</div>
+</div>
+<p style="margin:0;color:#44403c;line-height:1.5;font-size:13px"><strong style="color:#1c1917">Tıklayınca</strong> satır açılır ve üç eylem “Mesaj” sayısıyla listelenir. Yanıt beklenirken gönder eylemleri önce sorar.</p>
+<a href="C2-Robo.dc.html">Robo detayı ›</a>
+</div>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1632,"height":480}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

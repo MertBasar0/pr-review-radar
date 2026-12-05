@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>B+ · Kapalı kart, üç an ve Robo</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#005fb8}a:hover{color:#003e7a}
+button{font-family:inherit;cursor:pointer}
+</style>
+</helmet>
+<div style="width:1632px;height:520px;box-sizing:border-box;padding:28px 40px;background:#ebebeb;color:#1b1b1b;font-family:'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;font-size:14px;display:flex;flex-direction:column;gap:18px">
+<div style="display:flex;justify-content:space-between;align-items:baseline;gap:24px">
+<h1 style="margin:0;font-size:22px;font-weight:600">Dar HUD'da detayı açmadan: kimde, ne olacak</h1>
+<span style="color:#5f5f5f;font-size:13px">Kart genişliği 346 (370 pencere). Numaralar ve commit kimlikleri örnektir.</span>
+</div>
+
+<div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:24px">
+
+<div style="display:flex;flex-direction:column;gap:10px">
+<span style="color:#5f5f5f;font-size:12px;font-weight:600">An 1 · Değişiklik istendi</span>
+<article style="width:346px;box-sizing:border-box;background:#fff;border:1px solid #e0e0e0;border-radius:8px;padding:12px 14px;display:flex;flex-direction:column;gap:4px">
+<div style="display:flex;align-items:center;gap:6px;font-size:12px"><span style="background:#fff4ce;color:#5c3b00;border:1px solid #e8d48a;border-radius:4px;padding:0 6px;font-weight:600">● Sıra sende</span><span style="color:#424242">Yerel · #206691 → PR #212040</span></div>
+<div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Lehçe Ready/Running/Done etiketleri</div>
+<div style="font-size:13px">✎ @bakimci değişiklik istedi · 1 yorum</div>
+<div style="color:#5f5f5f;font-size:12px">◷ Ajanın Tur 2'si hâlâ doğrulanıyor</div>
+<div style="display:flex;gap:8px;align-items:center;margin-top:6px">
+<button style="height:32px;padding:0 12px;border-radius:4px;border:0;background:#005fb8;color:#fff;font-size:14px">Takip işi olarak kaydet</button>
+<span style="color:#5f5f5f;font-size:12px">ajana gitmez</span>
+</div>
+<div style="color:#5f5f5f;font-size:12px">Sonra: Yerel ajana düzelttir · doğrulama bitince</div>
+</article>
+<p style="margin:0;color:#424242;line-height:1.5;font-size:13px"><strong style="color:#1b1b1b">Tıklayınca</strong> yorum karta takip işi olarak eklenir. Doğrulama bitince baskın düğme “Yerel ajana düzelttir” olur.</p>
+<a href="B2-An1.dc.html" style="font-size:12px">An 1 detayı ›</a>
+</div>
+
+<div style="display:flex;flex-direction:column;gap:10px">
+<span style="color:#5f5f5f;font-size:12px;font-weight:600">An 2 · Düzeltme hazır</span>
+<article style="width:346px;box-sizing:border-box;background:#fff;border:1px solid #e0e0e0;border-radius:8px;padding:12px 14px;display:flex;flex-direction:column;gap:4px">
+<div style="display:flex;align-items:center;gap:6px;font-size:12px"><span style="background:#fff4ce;color:#5c3b00;border:1px solid #e8d48a;border-radius:4px;padding:0 6px;font-weight:600">● Sıra sende</span><span style="color:#424242">Yerel · #206691 → PR #212040</span></div>
+<div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Lehçe Ready/Running/Done etiketleri</div>
+<div style="font-size:13px">✓ Düzeltme hazır · 2 dosya · 14 test geçti</div>
+<div style="color:#5f5f5f;font-size:12px;font-family:'Cascadia Mono',Consolas,monospace">9e41c27 → fix/206691-pl-labels</div>
+<div style="display:flex;gap:8px;align-items:center;margin-top:6px">
+<button style="height:32px;padding:0 12px;border-radius:4px;border:0;background:#005fb8;color:#fff;font-size:14px">PR dalını güncelle…</button>
+<span style="color:#5f5f5f;font-size:12px">onay sorar</span>
+</div>
+<div style="color:#5f5f5f;font-size:12px">Onaylarsan 1 commit PR dalına gider</div>
+</article>
+<p style="margin:0;color:#424242;line-height:1.5;font-size:13px"><strong style="color:#1b1b1b">Tıklayınca</strong> Windows onay penceresi açılır: commit, dal, force-push. Kapatırsan hiçbir şey gönderilmez.</p>
+<a href="B2-An2.dc.html" style="font-size:12px">An 2 detayı ›</a>
+</div>
+
+<div style="display:flex;flex-direction:column;gap:10px">
+<span style="color:#5f5f5f;font-size:12px;font-weight:600">An 3 · CI onay bekliyor</span>
+<article style="width:346px;box-sizing:border-box;background:#fafafa;border:1px solid #e0e0e0;border-radius:8px;padding:12px 14px;display:flex;flex-direction:column;gap:4px">
+<div style="display:flex;align-items:center;gap:6px;font-size:12px"><span style="border:1px solid #bdbdbd;color:#424242;border-radius:4px;padding:0 6px">◷ Maintainer'da</span><span style="color:#424242">Yerel · #206691 → PR #212040</span></div>
+<div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Lehçe Ready/Running/Done etiketleri</div>
+<div style="font-size:13px">⏸ CI koşusu onay bekliyor · <a href="#">koşu ↗</a></div>
+<div style="color:#5f5f5f;font-size:12px">Maintainer koşuyu onaylamalı · 9e41c27</div>
+<div style="display:flex;gap:8px;align-items:center;margin-top:6px">
+<button style="height:32px;padding:0 12px;border-radius:4px;border:1px solid #005fb8;background:#fff;color:#003e7a;font-size:14px">Onay mesajı hazırla</button>
+<span style="color:#5f5f5f;font-size:12px">kopyalar</span>
+</div>
+<div style="color:#5f5f5f;font-size:12px">CI ✓ ve açık bulgu yoksa: Yeniden inceleme iste</div>
+</article>
+<p style="margin:0;color:#424242;line-height:1.5;font-size:13px"><strong style="color:#1b1b1b">Tıklayınca</strong> rica metni panoya kopyalanır, hiçbir yere gönderilmez. Sıra başkasındayken baskın düğme Fluent standart düğme + vurgu çerçevesi.</p>
+<a href="B2-An3.dc.html" style="font-size:12px">An 3 detayı ›</a>
+</div>
+
+<div style="display:flex;flex-direction:column;gap:10px">
+<span style="color:#5f5f5f;font-size:12px;font-weight:600">Robo · PR açık, yanıt bekleniyor</span>
+<article style="width:346px;box-sizing:border-box;background:#fafafa;border:1px solid #e0e0e0;border-radius:8px;padding:12px 14px;display:flex;flex-direction:column;gap:4px">
+<div style="display:flex;align-items:center;gap:6px;font-size:12px"><span style="border:1px solid #bdbdbd;color:#424242;border-radius:4px;padding:0 6px">◷ Robo'da</span><span style="color:#424242">Robo · #210068 → PR #210151</span></div>
+<div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">runtime.llm transport errors lose session…</div>
+<div style="font-size:13px">◷ Robo'nun yanıtı bekleniyor · 12 dk</div>
+<div style="color:#5f5f5f;font-size:12px">PR açık · ✓ CI · kontrol 09:20 · 4b07e1d</div>
+<div style="display:flex;gap:8px;align-items:center;margin-top:6px">
+<button style="height:32px;padding:0 12px;border-radius:4px;border:1px solid #005fb8;background:#fff;color:#003e7a;font-size:14px">Son turu incele</button>
+<span style="color:#5f5f5f;font-size:12px">göndermez</span>
+</div>
+<div style="color:#5f5f5f;font-size:12px">Gönder ve takip eylemleri İşlemler'de</div>
+</article>
+<p style="margin:0;color:#424242;line-height:1.5;font-size:13px"><strong style="color:#1b1b1b">Tıklayınca</strong> kayıtlı sohbet son turda açılır. Yanıt beklenirken mesaj gönderen eylemler önce sorar.</p>
+<a href="B2-Robo.dc.html" style="font-size:12px">Robo detayı ›</a>
+</div>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1632,"height":520}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

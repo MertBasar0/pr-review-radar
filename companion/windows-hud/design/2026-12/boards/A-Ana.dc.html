@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>A · Ana ekran</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#9cc3ff}a:hover{color:#c9ddff}
+button{font-family:inherit;cursor:pointer}
+</style>
+</helmet>
+<div style="width:456px;height:650px;box-sizing:border-box;background:#14171c;color:#e7e9ec;font-family:'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;font-size:13px;display:flex;flex-direction:column;border:1px solid #2c333e;position:relative;overflow:hidden">
+
+<header style="height:44px;flex:none;display:flex;align-items:center;gap:8px;padding:0 8px 0 14px;border-bottom:1px solid #2c333e">
+<strong style="font-size:14px;letter-spacing:.02em">PR Radar</strong>
+<span style="color:#a3abb6">@mertbasar0 · 4 dk önce</span>
+<span style="flex:1"></span>
+<button aria-label="Yenile" style="width:32px;height:32px;border:0;border-radius:6px;background:transparent;color:#c4cad3;display:flex;align-items:center;justify-content:center"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5v3h-3"/></svg></button>
+<button aria-label="Sabitle" style="width:32px;height:32px;border:0;border-radius:6px;background:transparent;color:#c4cad3;display:flex;align-items:center;justify-content:center"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M6 2h4l-.5 4 2.5 2H4l2.5-2zM8 8v6"/></svg></button>
+<button aria-label="Kapat" style="width:32px;height:32px;border:0;border-radius:6px;background:transparent;color:#c4cad3;display:flex;align-items:center;justify-content:center"><svg width="14" height="14" viewBox="0 0 14 14" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8"/></svg></button>
+</header>
+
+<div style="flex:none;display:flex;gap:6px;align-items:center;padding:10px 14px">
+<button style="height:28px;padding:0 10px;border-radius:14px;border:1px solid #f5c26b;background:#3a2f17;color:#f5c26b;font-size:12px;font-weight:600">● Sende 3</button>
+<button style="height:28px;padding:0 10px;border-radius:14px;border:1px solid #2c333e;background:transparent;color:#c4cad3;font-size:12px">Bekleyen 1</button>
+<button style="height:28px;padding:0 10px;border-radius:14px;border:1px solid #2c333e;background:transparent;color:#c4cad3;font-size:12px">Tümü 4</button>
+<span style="flex:1"></span>
+<span style="color:#8b94a0;font-size:12px">Yeniden eskiye</span>
+</div>
+
+<main style="flex:1;overflow:hidden;padding:0 14px;display:flex;flex-direction:column;gap:8px">
+
+<article style="background:#1b1f26;border:2px solid #7fb2ff;border-radius:8px;padding:11px 12px;display:flex;flex-direction:column;gap:5px">
+<div style="display:flex;align-items:center;gap:8px;font-size:12px">
+<span style="background:#3a2f17;color:#f5c26b;border-radius:4px;padding:1px 6px;font-weight:600">● Sıra sende</span>
+<span style="color:#c4cad3">Robo · Issue #211874</span>
+<span style="flex:1"></span>
+<span style="color:#8b94a0">4 Ara 10:12</span>
+</div>
+<div style="font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">sessions_spawn: remote repository seçeneği</div>
+<div style="color:#c4cad3">Görev hazırlandı · <strong style="color:#f5c26b">gönderim teyidi yok</strong></div>
+<div style="display:flex;gap:8px;align-items:center;margin-top:4px">
+<button style="height:32px;padding:0 14px;border-radius:6px;border:0;background:#7fb2ff;color:#0d1626;font-weight:600;font-size:13px;outline:2px solid #ffffff;outline-offset:2px">Kaydı incele</button>
+<span style="color:#8b94a0;font-size:12px">sohbeti açar · göndermez</span>
+<span style="flex:1"></span>
+<button style="height:32px;padding:0 10px;border-radius:6px;border:1px solid #7fb2ff;background:#222833;color:#e7e9ec;font-size:13px">İşlemler ▴</button>
+</div>
+</article>
+
+<article style="background:#1b1f26;border:1px solid #2c333e;border-radius:8px;padding:12px 13px;display:flex;flex-direction:column;gap:5px">
+<div style="display:flex;align-items:center;gap:8px;font-size:12px">
+<span style="background:#3a2f17;color:#f5c26b;border-radius:4px;padding:1px 6px;font-weight:600">● Sıra sende</span>
+<span style="color:#c4cad3">Robo · #210068 → PR #210151</span>
+<span style="flex:1"></span>
+<span style="color:#8b94a0">1 Ara 19:23</span>
+</div>
+<div style="font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">runtime.llm transport errors lose session attribution</div>
+<div style="color:#ff8f87">✕ Son CI başarısız · check:changed</div>
+<div style="color:#a3abb6;font-size:12px">▲ Son kontrol 1 Ara 22:23 · fa92249 için · eski olabilir</div>
+<div style="display:flex;gap:8px;align-items:center;margin-top:4px">
+<button style="height:32px;padding:0 14px;border-radius:6px;border:0;background:#7fb2ff;color:#0d1626;font-weight:600;font-size:13px">CI düzeltmesi iste</button>
+<span style="color:#8b94a0;font-size:12px">1 mesaj gönderir</span>
+<span style="flex:1"></span>
+<button style="height:32px;padding:0 10px;border-radius:6px;border:1px solid #2c333e;background:transparent;color:#e7e9ec;font-size:13px">İşlemler ▾</button>
+</div>
+</article>
+
+<article style="background:#171a20;border:1px solid #262c35;border-radius:8px;padding:10px 13px;display:flex;flex-direction:column;gap:4px">
+<div style="display:flex;align-items:center;gap:8px;font-size:12px">
+<span style="border:1px solid #3a424e;color:#a3abb6;border-radius:4px;padding:0 6px">◷ Maintainer'da</span>
+<span style="color:#a3abb6">Robo · #209593 → PR #209670</span>
+<span style="flex:1"></span>
+<span style="color:#8b94a0">1 Ara 01:55</span>
+</div>
+<div style="color:#c4cad3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Cron trigger timeout hides exec approval wait</div>
+<div style="color:#a3abb6;font-size:12px">✓ CI geçti · inceleme bekleniyor</div>
+</article>
+
+<article style="background:#1b1f26;border:1px solid #2c333e;border-radius:8px;padding:12px 13px;display:flex;flex-direction:column;gap:5px">
+<div style="display:flex;align-items:center;gap:8px;font-size:12px">
+<span style="background:#3a2f17;color:#f5c26b;border-radius:4px;padding:1px 6px;font-weight:600">● Sıra sende</span>
+<span style="color:#c4cad3">Yerel ajan · #206691 · PR yok</span>
+<span style="flex:1"></span>
+<span style="color:#8b94a0">27 Kas 16:40</span>
+</div>
+<div style="font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Lehçe Ready/Running/Done etiketleri</div>
+<div style="color:#c4cad3">Tur 1 bitti · Git doğrulaması bekliyor</div>
+<div style="display:flex;gap:8px;align-items:center;margin-top:4px">
+<button style="height:32px;padding:0 14px;border-radius:6px;border:0;background:#7fb2ff;color:#0d1626;font-weight:600;font-size:13px">Doğrulamayı başlat</button>
+</div>
+</article>
+</main>
+
+<div role="menu" aria-label="İşlemler" style="position:absolute;right:28px;top:224px;width:250px;background:#232934;border:1px solid #3a424e;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.5);padding:6px;display:flex;flex-direction:column;font-size:13px">
+<span style="padding:4px 10px;color:#8b94a0;font-size:11px;letter-spacing:.06em">AÇ · GÖNDERMEZ</span>
+<button role="menuitem" style="text-align:left;height:30px;padding:0 10px;border:0;border-radius:4px;background:#2d3542;color:#e7e9ec">Robo sohbetini aç</button>
+<button role="menuitem" style="text-align:left;height:30px;padding:0 10px;border:0;border-radius:4px;background:transparent;color:#e7e9ec">Görev metnini kopyala</button>
+<span style="padding:6px 10px 4px;color:#8b94a0;font-size:11px;letter-spacing:.06em;border-top:1px solid #333a46;margin-top:4px">GÖNDER · SOHBETE MESAJ</span>
+<button role="menuitem" style="text-align:left;height:30px;padding:0 10px;border:0;border-radius:4px;background:transparent;color:#e7e9ec">Bekleyen talimatı gönder…</button>
+<button role="menuitem" style="text-align:left;height:30px;padding:0 10px;border:0;border-radius:4px;background:transparent;color:#e7e9ec">Yanıt bekleyen turu takip et</button>
+<span style="padding:6px 10px 4px;color:#8b94a0;font-size:11px;letter-spacing:.06em;border-top:1px solid #333a46;margin-top:4px">KALDIR</span>
+<button role="menuitem" style="text-align:left;height:30px;padding:0 10px;border:0;border-radius:4px;background:transparent;color:#e7e9ec">Arşivle <span style="color:#8b94a0">· diske dokunmaz</span></button>
+<button role="menuitem" style="text-align:left;height:30px;padding:0 10px;border:0;border-radius:4px;background:transparent;color:#ff8f87">Çalışmayı temizle… <span style="color:#a3abb6">· dosyaları siler</span></button>
+</div>
+
+<footer style="height:40px;flex:none;display:flex;align-items:center;gap:8px;padding:0 14px;border-top:1px solid #2c333e;font-size:12px;color:#a3abb6">
+<button style="height:28px;padding:0 10px;border-radius:6px;border:1px solid #2c333e;background:transparent;color:#e7e9ec;font-size:12px">Okundu işaretle</button>
+<span style="flex:1"></span>
+<span>3 iş sende · Ctrl+Alt+R</span>
+</footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":456,"height":650}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

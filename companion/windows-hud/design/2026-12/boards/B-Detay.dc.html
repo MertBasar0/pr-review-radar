@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>B · Genişletilmiş kart</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#005fb8}a:hover{color:#003e7a}
+button{font-family:inherit;cursor:pointer}
+</style>
+</helmet>
+<div style="width:456px;height:650px;box-sizing:border-box;background:#f3f3f3;color:#1b1b1b;font-family:'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;font-size:14px;display:flex;flex-direction:column;border:1px solid #d1d1d1;overflow:hidden">
+
+<header style="height:44px;flex:none;display:flex;align-items:center;gap:6px;padding:0 8px">
+<button style="height:32px;padding:0 10px;border:0;border-radius:4px;background:transparent;color:#1b1b1b;font-size:14px">← Liste</button>
+<span style="color:#5f5f5f;font-size:13px">2 / 4</span>
+<button aria-label="Önceki iş" style="width:32px;height:32px;border:0;border-radius:4px;background:transparent;color:#1b1b1b">↑</button>
+<button aria-label="Sonraki iş" style="width:32px;height:32px;border:0;border-radius:4px;background:transparent;color:#1b1b1b">↓</button>
+<span style="flex:1"></span>
+<button aria-label="Kapat" style="width:36px;height:32px;border:0;border-radius:4px;background:transparent;color:#1b1b1b">✕</button>
+</header>
+
+<main style="flex:1;overflow:hidden;padding:0 16px 12px;display:flex;flex-direction:column;gap:12px">
+<div style="display:flex;flex-direction:column;gap:4px">
+<div style="display:flex;gap:8px;align-items:center;font-size:12px"><span style="background:#fff4ce;color:#5c3b00;border:1px solid #e8d48a;border-radius:4px;padding:0 6px;font-weight:600">● Sıra sende</span><span style="color:#424242">Robo · Issue #210068 → PR #210151</span></div>
+<h1 style="margin:0;font-size:16px;font-weight:600;line-height:1.35">runtime.llm transport errors lose session attribution and terminal outcome</h1>
+<span style="color:#5f5f5f;font-size:12px">Açılış 1 Ara 2026 19:23:25 (+03:00) · @roboclaw-bot · main</span>
+</div>
+
+<div role="status" style="display:flex;gap:10px;align-items:center;background:#fff4ce;border:1px solid #e8d48a;border-radius:6px;padding:8px 10px;font-size:13px;color:#3d2a00">
+<span style="font-weight:700">▲</span>
+<span style="flex:1;line-height:1.4"><strong>PR bilgisi eski olabilir.</strong> Son kontrol 1.12.2026 22:23, <span style="font-family:'Cascadia Mono',Consolas,monospace;font-size:12px">fa92249c207c</span> için.</span>
+<button style="height:30px;padding:0 10px;border-radius:4px;border:1px solid #c9b46a;background:#fff;color:#1b1b1b;font-size:13px">Yenile</button>
+</div>
+
+<section style="display:flex;flex-direction:column;gap:6px">
+<div style="display:flex;justify-content:space-between;font-size:12px;color:#5f5f5f"><span style="font-weight:600">Son CI · 3 başarısız, 8 geçti</span><span>commit fa92249c207c</span></div>
+<div style="background:#fff;border:1px solid #e5e5e5;border-radius:6px;padding:8px 10px;display:flex;flex-direction:column;gap:4px">
+<div style="display:flex;align-items:center;gap:8px;font-size:13px"><span style="color:#c42b1c;font-weight:600">✕ check:changed</span><span style="color:#5f5f5f;font-size:12px">çıkış kodu 1 · linux</span><span style="flex:1"></span><button style="height:26px;padding:0 8px;border-radius:4px;border:1px solid #d1d1d1;background:#fff;color:#1b1b1b;font-size:12px">Kopyala</button></div>
+<div style="font-family:'Cascadia Mono',Consolas,monospace;font-size:12px;line-height:1.5;color:#1b1b1b;white-space:pre-wrap;word-break:break-all;user-select:text">pnpm check:changed --base a142f196aa1a766ef6f2038b36b2ed0750493ce2 --head HEAD
+<span style="color:#c42b1c">src/plugins/runtime/runtime-llm.runtime.ts:214:7  error  'attribution' is assigned a value but never used</span></div>
+</div>
+<button style="align-self:flex-start;height:26px;padding:0;border:0;background:transparent;color:#005fb8;font-size:13px">2 başarısız ve 8 geçen komutu göster ▾</button>
+</section>
+
+<section style="display:flex;flex-direction:column;gap:8px">
+<span style="font-size:12px;color:#5f5f5f;font-weight:600">Sonraki adımlar · aynı Robo sohbeti</span>
+<div style="display:flex;gap:10px;align-items:center">
+<span style="width:22px;height:22px;border-radius:11px;background:#005fb8;color:#fff;font-size:12px;font-weight:600;display:flex;align-items:center;justify-content:center;flex:none">1</span>
+<button style="height:32px;padding:0 14px;border-radius:4px;border:0;background:#005fb8;color:#fff;font-size:14px">CI düzeltmesi iste</button>
+<span style="color:#5f5f5f;font-size:12px">sohbete 1 mesaj gönderir</span>
+</div>
+<div style="display:flex;gap:10px;align-items:center">
+<span style="width:22px;height:22px;border-radius:11px;border:1px solid #8a8a8a;color:#424242;font-size:12px;display:flex;align-items:center;justify-content:center;flex:none">2</span>
+<button style="height:32px;padding:0 12px;border-radius:4px;border:1px solid #d1d1d1;background:#fff;color:#1b1b1b;font-size:14px">Dal güncellemesini onayla…</button>
+<span style="color:#5f5f5f;font-size:12px">ayrı onay penceresi</span>
+</div>
+</section>
+</main>
+
+<footer style="height:52px;flex:none;display:flex;align-items:center;gap:8px;padding:0 16px;border-top:1px solid #e0e0e0;background:#f9f9f9">
+<button style="height:32px;padding:0 12px;border-radius:4px;border:1px solid #d1d1d1;background:#fff;color:#1b1b1b;font-size:13px">Robo sohbetini aç</button>
+<span style="color:#5f5f5f;font-size:12px">göndermez</span>
+<span style="flex:1"></span>
+<button style="height:32px;padding:0 12px;border-radius:4px;border:1px solid #d1d1d1;background:#fff;color:#1b1b1b;font-size:13px">İşlemler ▾</button>
+</footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":456,"height":650}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

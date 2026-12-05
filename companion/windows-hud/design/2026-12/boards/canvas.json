@@ -1,0 +1,308 @@
+{
+  "v": 3,
+  "createdOnFiles": {
+    "v": 1,
+    "at": "2026-12-04T12:00:00Z"
+  },
+  "title": "PR Review Radar HUD — üç görsel yön",
+  "launch": {
+    "view": "canvas"
+  },
+  "pages": [],
+  "boards": {
+    "Main.dc.html": {
+      "x": 0,
+      "y": 0,
+      "w": 1400,
+      "h": 1600,
+      "title": "Gözlemler · mevcut sürüm"
+    },
+    "A-Ana.dc.html": {
+      "x": 0,
+      "y": 1960,
+      "w": 456,
+      "h": 650,
+      "title": "A · Ana ekran 456×650"
+    },
+    "A-Detay.dc.html": {
+      "x": 536,
+      "y": 1960,
+      "w": 456,
+      "h": 650,
+      "title": "A · Seçili iş genişletilmiş (CI başarısız)"
+    },
+    "A-Dar.dc.html": {
+      "x": 1072,
+      "y": 1960,
+      "w": 370,
+      "h": 650,
+      "title": "A · Dar 370 (Robo gönderim teyidi yok)"
+    },
+    "A-Genis.dc.html": {
+      "x": 1522,
+      "y": 1960,
+      "w": 1180,
+      "h": 720,
+      "title": "A · Geniş pencere (yerel ajan seçili)"
+    },
+    "B-Ana.dc.html": {
+      "x": 0,
+      "y": 3040,
+      "w": 456,
+      "h": 650,
+      "title": "B · Ana ekran 456×650"
+    },
+    "B-Detay.dc.html": {
+      "x": 536,
+      "y": 3040,
+      "w": 456,
+      "h": 650,
+      "title": "B · Seçili iş genişletilmiş (CI başarısız)"
+    },
+    "B-Dar.dc.html": {
+      "x": 1072,
+      "y": 3040,
+      "w": 370,
+      "h": 650,
+      "title": "B · Dar 370 (Robo gönderim teyidi yok)"
+    },
+    "B-Genis.dc.html": {
+      "x": 1522,
+      "y": 3040,
+      "w": 1180,
+      "h": 720,
+      "title": "B · Geniş pencere (yerel ajan seçili)"
+    },
+    "C-Ana.dc.html": {
+      "x": 0,
+      "y": 4120,
+      "w": 456,
+      "h": 650,
+      "title": "C · Ana ekran 456×650"
+    },
+    "C-Detay.dc.html": {
+      "x": 536,
+      "y": 4120,
+      "w": 456,
+      "h": 650,
+      "title": "C · Seçili iş genişletilmiş (CI başarısız)"
+    },
+    "C-Dar.dc.html": {
+      "x": 1072,
+      "y": 4120,
+      "w": 370,
+      "h": 650,
+      "title": "C · Dar 370 (Robo gönderim teyidi yok)"
+    },
+    "C-Genis.dc.html": {
+      "x": 1522,
+      "y": 4120,
+      "w": 1180,
+      "h": 720,
+      "title": "C · Geniş pencere (yerel ajan seçili)"
+    },
+    "Tokenlar.dc.html": {
+      "x": 0,
+      "y": 5200,
+      "w": 1400,
+      "h": 1300,
+      "title": "Değerler tablosu ve tercih"
+    },
+    "A2-Kapali.dc.html": {
+      "y": 6860,
+      "w": 1632,
+      "x": 0,
+      "h": 480,
+      "title": "A+ · Dar HUD'da kapalı kart: üç an ve Robo"
+    },
+    "A2-An1.dc.html": {
+      "y": 6860,
+      "w": 370,
+      "x": 1712,
+      "h": 650,
+      "title": "A+ · An 1 · Değişiklik istendi"
+    },
+    "A2-An2.dc.html": {
+      "y": 6860,
+      "w": 370,
+      "x": 2162,
+      "h": 650,
+      "title": "A+ · An 2 · Düzeltme hazır, dal onayı"
+    },
+    "A2-An3.dc.html": {
+      "y": 6860,
+      "w": 370,
+      "x": 2612,
+      "h": 650,
+      "title": "A+ · An 3 · CI onay bekliyor"
+    },
+    "A2-Robo.dc.html": {
+      "y": 6860,
+      "w": 370,
+      "x": 3062,
+      "h": 650,
+      "title": "A+ · Robo kartı aynı düzende"
+    },
+    "A2-Ozet.dc.html": {
+      "y": 7460,
+      "w": 1632,
+      "x": 0,
+      "h": 1150,
+      "title": "A+ · Değişen bileşenler ve taşınacaklar"
+    },
+    "B2-Kapali.dc.html": {
+      "title": "B+ · Dar HUD'da kapalı kart: üç an ve Robo",
+      "x": 0,
+      "y": 8960,
+      "h": 520,
+      "w": 1632
+    },
+    "B2-An1.dc.html": {
+      "title": "B+ · An 1 · Değişiklik istendi",
+      "x": 1712,
+      "y": 8960,
+      "h": 650,
+      "w": 370
+    },
+    "B2-An2.dc.html": {
+      "title": "B+ · An 2 · Düzeltme hazır, dal onayı",
+      "x": 2162,
+      "y": 8960,
+      "h": 650,
+      "w": 370
+    },
+    "B2-An3.dc.html": {
+      "title": "B+ · An 3 · CI onay bekliyor",
+      "x": 2612,
+      "y": 8960,
+      "h": 650,
+      "w": 370
+    },
+    "B2-Robo.dc.html": {
+      "title": "B+ · Robo kartı aynı düzende",
+      "x": 3062,
+      "y": 8960,
+      "h": 650,
+      "w": 370
+    },
+    "C2-Kapali.dc.html": {
+      "title": "C+ · Dar HUD'da kapalı kart: üç an ve Robo",
+      "x": 0,
+      "y": 9960,
+      "h": 480,
+      "w": 1632
+    },
+    "C2-An1.dc.html": {
+      "title": "C+ · An 1 · Değişiklik istendi",
+      "x": 1712,
+      "y": 9960,
+      "h": 650,
+      "w": 370
+    },
+    "C2-An2.dc.html": {
+      "title": "C+ · An 2 · Düzeltme hazır, dal onayı",
+      "x": 2162,
+      "y": 9960,
+      "h": 650,
+      "w": 370
+    },
+    "C2-An3.dc.html": {
+      "title": "C+ · An 3 · CI onay bekliyor",
+      "x": 2612,
+      "y": 9960,
+      "h": 650,
+      "w": 370
+    },
+    "C2-Robo.dc.html": {
+      "title": "C+ · Robo kartı aynı düzende",
+      "x": 3062,
+      "y": 9960,
+      "h": 650,
+      "w": 370
+    }
+  },
+  "order": [
+    "Main.dc.html",
+    "A-Ana.dc.html",
+    "A-Detay.dc.html",
+    "A-Dar.dc.html",
+    "A-Genis.dc.html",
+    "B-Ana.dc.html",
+    "B-Detay.dc.html",
+    "B-Dar.dc.html",
+    "B-Genis.dc.html",
+    "C-Ana.dc.html",
+    "C-Detay.dc.html",
+    "C-Dar.dc.html",
+    "C-Genis.dc.html",
+    "Tokenlar.dc.html",
+    "A2-Kapali.dc.html",
+    "A2-An1.dc.html",
+    "A2-An2.dc.html",
+    "A2-An3.dc.html",
+    "A2-Robo.dc.html",
+    "A2-Ozet.dc.html",
+    "B2-Kapali.dc.html",
+    "B2-An1.dc.html",
+    "B2-An2.dc.html",
+    "B2-An3.dc.html",
+    "B2-Robo.dc.html",
+    "C2-Kapali.dc.html",
+    "C2-An1.dc.html",
+    "C2-An2.dc.html",
+    "C2-An3.dc.html",
+    "C2-Robo.dc.html"
+  ],
+  "notes": {
+    "tA": {
+      "x": 0,
+      "y": 1740,
+      "text": "A · Gece paneli — sakin, koyu çalışma paneli",
+      "kind": "title1",
+      "maxW": 2700
+    },
+    "tB": {
+      "x": 0,
+      "y": 2820,
+      "text": "B · Açık araç — sade Windows aracı",
+      "kind": "title1",
+      "maxW": 2700
+    },
+    "tC": {
+      "x": 0,
+      "y": 3900,
+      "text": "C · Tarama listesi — satır ağırlıklı görünüm",
+      "kind": "title1",
+      "maxW": 2700
+    },
+    "tT": {
+      "x": 0,
+      "y": 4980,
+      "text": "Değerler ve tercih",
+      "kind": "title1",
+      "maxW": 1400
+    },
+    "tA2": {
+      "x": 0,
+      "y": 6640,
+      "text": "A+ · PR açıldıktan sonra — yerel ajan akışı",
+      "kind": "title1",
+      "maxW": 3430
+    },
+    "tB2": {
+      "x": 0,
+      "y": 8740,
+      "text": "B+ · Aynı akış, açık araç teması",
+      "kind": "title1",
+      "maxW": 3430
+    },
+    "tC2": {
+      "x": 0,
+      "y": 9740,
+      "text": "C+ · Aynı akış, tarama listesi teması",
+      "kind": "title1",
+      "maxW": 3430
+    }
+  },
+  "designSystems": []
+}
