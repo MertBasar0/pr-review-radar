@@ -1,4 +1,4 @@
-﻿param(
+param(
   [switch]$RefreshOnLaunch,
   [switch]$StartHidden,
   [switch]$Toggle,
@@ -93,6 +93,11 @@ $WatchScript = if (Test-Path -LiteralPath $LocalWatch) { $LocalWatch } else { $R
 
 $FocusRunnerScript = Join-Path $HudRoot "scripts\surface-focus-runner.mjs"
 $HandoffScript = Join-Path $HudRoot "scripts\handoff-launcher.mjs"
+. (Join-Path $HudRoot 'scripts/companion-workflow.ps1')
+. (Join-Path $HudRoot 'scripts/companion-card.ps1')
+. (Join-Path $HudRoot 'scripts/robo-work.ps1')
+. (Join-Path $HudRoot 'scripts/robo-local-verification.ps1')
+. (Join-Path $HudRoot 'scripts/night-panel.ps1')
 
 if (-not (Test-Path $StateDir)) {
   New-Item -ItemType Directory -Path $StateDir -Force | Out-Null
@@ -146,24 +151,24 @@ $Palettes = @{
   dark = @{
     Name              = "dark"
     ToggleLabel       = "Sarı Not"
-    CardBg            = "#F4131720"
+    CardBg            = "#14171C"
     CardBorder        = "#334155"
-    HeaderBg          = "#1B2130"
-    FooterBg          = "#171C28"
+    HeaderBg          = "#14171C"
+    FooterBg          = "#14171C"
     InputBg           = "#0F172A"
     InputBorder       = "#334155"
     DrawerBg          = "#161D2B"
     DrawerBorder      = "#2B3A55"
-    TitleFg           = "#F8FAFC"
-    SubFg             = "#94A3B8"
+    TitleFg           = "#E7E9EC"
+    SubFg             = "#A3ABB6"
     MutedFg           = "#64748B"
     HoverBtnBg        = "#293246"
     PinActiveBg       = "#1E3A8A"
     PinActiveFg       = "#93C5FD"
     SectionFg         = "#94A3B8"
-    RowBg             = "#1B2232"
+    RowBg             = "#1B1F26"
     RowHoverBg        = "#232D42"
-    RowBorder         = "#293449"
+    RowBorder         = "#2C333E"
     RowDimBg          = "#151B27"
     PrNumBg           = "#0F172A"
     PrNumFg           = "#E2E8F0"
@@ -183,7 +188,7 @@ $Palettes = @{
     TileCandBg        = "#2B1F0A"
     TileCandBorder    = "#F59E0B"
     TileCandFg        = "#FCD34D"
-    AccentFail        = "#FF4D6D"
+    AccentFail        = "#FF8F87"
     BadgeFailBg       = "#3F111D"
     BadgeFailBorder   = "#F43F5E"
     BadgeFailFg       = "#FF758F"
@@ -211,7 +216,7 @@ $Palettes = @{
     BadgeWatchBg      = "#0F2744"
     BadgeWatchBorder  = "#0284C7"
     BadgeWatchFg      = "#7DD3FC"
-    AccentGold        = "#FBBF24"
+    AccentGold        = "#F5C26B"
     BadgeGoldBg       = "#3D2806"
     BadgeGoldBorder   = "#F59E0B"
     BadgeGoldFg       = "#FDE68A"
@@ -221,12 +226,12 @@ $Palettes = @{
     BadgeDraftBg      = "#1E293B"
     BadgeDraftBorder  = "#475569"
     BadgeDraftFg      = "#94A3B8"
-    ActionBtnBg       = "#1E293B"
-    ActionBtnBorder   = "#334155"
-    ActionBtnFg       = "#E2E8F0"
-    PrimaryBtnBg      = "#065F46"
-    PrimaryBtnBorder  = "#10B981"
-    PrimaryBtnFg      = "#ECFDF5"
+    ActionBtnBg       = "#222831"
+    ActionBtnBorder   = "#3A424E"
+    ActionBtnFg       = "#E7E9EC"
+    PrimaryBtnBg      = "#7FB2FF"
+    PrimaryBtnBorder  = "#7FB2FF"
+    PrimaryBtnFg      = "#101923"
   }
   sticky = @{
     Name              = "sticky"
@@ -351,7 +356,6 @@ $Strings = @{
     SecCandidates        = "UNCLAIMED CANDIDATE ISSUES ({0})"
     SecWatchDeltas       = "RECENT WATCH DELTAS ({0})"
     SecTracked           = "TRACKED PRS & ISSUES ({0})"
-    SecActiveHandoffs    = "ACTIVE CLAWHANDOFF SESSIONS ({0})"
     NoWatchChanges       = "No changes."
     NoCandidatesYet      = "No clean unclaimed candidates in queue right now."
     FocusPlaceholder     = "Focus area (e.g. sessions_spawn, blobster)..."
@@ -480,7 +484,6 @@ $Strings = @{
     SecCandidates        = "TEMİZ ADAY ISSUE'LAR · 5 KAPI ONAYLI ({0})"
     SecWatchDeltas       = "SON İZLEME DEĞİŞİKLİKLERİ ({0})"
     SecTracked           = "TAKİP EDİLEN PR & ISSUE'LAR ({0})"
-    SecActiveHandoffs    = "AKTİF CLAWHANDOFF OTURUMLARI ({0})"
     NoWatchChanges       = "Değişiklik yok."
     NoCandidatesYet      = "Şu anda kuyrukta bekleyen yeni temiz aday issue yok."
     FocusPlaceholder     = "Takip edilecek alanı yaz (örn: sessions_spawn, blobster)..."
@@ -668,11 +671,12 @@ function Invoke-EngineScore {
 }
 
 function Reload-LocalAuxState {
+  $script:LifecycleListDirty=$true
   $script:WatchReport = Read-JsonFileSafe $WatchReportPath
   $script:WatchState = Read-JsonFileSafe $WatchStatePath
   $script:SurfaceBrief = Read-JsonFileSafe $SurfaceBriefPath
   $script:DetectedAgents = Read-JsonFileSafe $DetectedAgentsPath
-  $script:ActiveSessions = Read-JsonFileSafe $ActiveSessionsPath
+  $script:ActiveSessions = @(Read-SessionProjection)
   $script:ConfigObj = Read-JsonFileSafe $ConfigPath
   if (Test-Path -LiteralPath $ActiveSessionsPath) {
     try {
@@ -729,8 +733,8 @@ function New-BadgePill([string]$Text, [string]$BgHex, [string]$BorderHex, [strin
 [xml]$Xaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="PR Review Radar"
-        Width="456" Height="650"
+        Title="PR Review Radar · 2026.12.08.1"
+        Width="456" Height="650" UseLayoutRounding="True" FontFamily="Segoe UI Variable Text, Segoe UI"
         MinWidth="370" MinHeight="400"
         WindowStyle="None"
         AllowsTransparency="True"
@@ -748,7 +752,7 @@ function New-BadgePill([string]$Text, [string]$BgHex, [string]$BorderHex, [strin
                     BorderThickness="{TemplateBinding BorderThickness}"
                     CornerRadius="6"
                     Padding="{TemplateBinding Padding}">
-              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
@@ -786,7 +790,7 @@ function New-BadgePill([string]$Text, [string]$BgHex, [string]$BorderHex, [strin
       </Setter>
     </Style>
   </Window.Resources>
-  <Grid Margin="12">
+  <Grid Margin="3">
     <Border x:Name="OuterCard"
             CornerRadius="14"
             BorderThickness="1"
@@ -796,7 +800,7 @@ function New-BadgePill([string]$Text, [string]$BgHex, [string]$BorderHex, [strin
       </Border.Effect>
       <Grid>
         <Grid.RowDefinitions>
-          <RowDefinition Height="5"/>
+          <RowDefinition Height="0"/>
           <RowDefinition Height="40"/>
           <RowDefinition Height="Auto"/>
           <RowDefinition Height="Auto"/>
@@ -828,6 +832,7 @@ function New-BadgePill([string]$Text, [string]$BgHex, [string]$BorderHex, [strin
               <TextBlock x:Name="HeaderSub" Text="" FontSize="11" VerticalAlignment="Center"/>
             </StackPanel>
             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+              <Button x:Name="BtnNightMode" Padding="7,3" Margin="0,0,4,0" BorderThickness="1" Cursor="Hand"/>
               <Button x:Name="BtnRefresh" Content="↻ Yenile"
                       Padding="8,3" Margin="0,0,4,0" FontSize="11" FontWeight="SemiBold" Cursor="Hand" BorderThickness="1"/>
               <Button x:Name="BtnPin" Content="📌 Sabit"
@@ -839,7 +844,7 @@ function New-BadgePill([string]$Text, [string]$BgHex, [string]$BorderHex, [strin
         </Border>
 
         <!-- Compact Surface Focus Input + Collapsible Brief -->
-        <StackPanel Grid.Row="2" Margin="10,6,10,2">
+        <StackPanel x:Name="RadarFocusPanel" Grid.Row="2" Margin="10,6,10,2">
           <Grid Margin="0,0,0,4">
             <Grid.ColumnDefinitions>
               <ColumnDefinition Width="*"/>
@@ -1064,6 +1069,12 @@ $script:CurrentTheme = $Prefs.theme
 $script:LangPref = $Prefs.lang
 $script:AutoRefresh = [bool]$Prefs.autoRefresh
 $script:FocusAgentPref = if ($Prefs.focusAgent) { $Prefs.focusAgent } else { "auto" }
+$script:NightHome = !$PreviewFilter -and !$PreviewHandoffIssue -and !$PreviewStage2Issue
+$script:NightFilter = 'all'
+$script:NightSelected = $null
+$BtnNightMode = $Window.FindName('BtnNightMode')
+$RadarFocusPanel = $Window.FindName('RadarFocusPanel')
+$BtnNightMode.Add_Click({Switch-NightRadar})
 $script:ActiveFilter = if ($PreviewFilter) { $PreviewFilter } else { "ALL" }
 $script:BriefExpanded = [bool]$PreviewExpandBrief
 $script:PendingHandoffCandidate = $null
@@ -1141,11 +1152,25 @@ function Get-FocusAgentDisplayLabel([string]$AgentKey) {
   }
 }
 
-function Get-SelectedHandoffAgentObject {
-  $agents = @()
-  if ($script:DetectedAgents -and $script:DetectedAgents.agents) {
-    $agents = @($script:DetectedAgents.agents)
+function Get-StandardHandoffAgents {
+  $configs=@{}
+  foreach ($agent in @($script:DetectedAgents.agents)) {
+    if (-not $agent) {continue}
+    if ($agent.transport -eq 'browser') {
+      if ($agent.isRoboBrowser) {continue}
+      $source=$agent.fromBridgeConfigPath
+      if ($source -and $agent.bridgeTargetKey) {
+        if (-not $configs.ContainsKey($source)) {$configs[$source]=Read-JsonFileSafe $source}
+        $definition=$configs[$source].targets.($agent.bridgeTargetKey)
+        if ($definition.agentId -eq 'roboclaw') {continue}
+      }
+    }
+    $agent
   }
+}
+
+function Get-SelectedHandoffAgentObject {
+  $agents = @(Get-StandardHandoffAgents)
   if ($agents.Count -eq 0) { return $null }
   if ($script:SelectedHandoffAgentId) {
     $found = $agents | Where-Object { $_.id -eq $script:SelectedHandoffAgentId } | Select-Object -First 1
@@ -1161,6 +1186,10 @@ function Get-SelectedHandoffAgentObject {
 }
 
 function Open-HandoffConfirmDialog($Candidate) {
+  if ($script:IsLaunchingHandoff) {
+    $FooterStatus.Text = $script:HandoffProgressText
+    return
+  }
   Reload-LocalAuxState
   $L = Get-LangTable
   $script:PendingStage2Session = $null
@@ -1179,57 +1208,71 @@ function Open-HandoffConfirmDialog($Candidate) {
   $HandoffConfirmBorder.Visibility = [System.Windows.Visibility]::Visible
 }
 
-function Open-Stage2Dialog($Sess, [string]$Mode = "publish") {
+function Open-Stage2Dialog($Sess, [ValidateSet("publish","continue","update")][string]$Mode = "publish") {
   Reload-LocalAuxState
   $L = Get-LangTable
+  $tr = (Get-EffectiveLang) -eq 'tr'
   $script:PendingHandoffCandidate = $null
   $script:PendingStage2Session = $Sess
   $script:Stage2Mode = $Mode
   $script:Stage2InlineError = ""
   $script:Stage2ProgressText = ""
   $script:Stage2InspectInfo = $null
-
-  $shortSha = if ($Sess.headSha) { ([string]$Sess.headSha).Substring(0, [math]::Min(10, ([string]$Sess.headSha).Length)) } else { "HEAD" }
-  $statLine = ""
-  if (Test-Path -LiteralPath $HandoffScript) {
-    try {
-      $env:OPENCLAW_RADAR_WORKSPACE = $HudRoot
-      $rawIns = (& node $HandoffScript --mode inspect-candidate --issue "$($Sess.issueNumber)" 2>$null) -join "`n"
-      if ($rawIns -and $rawIns.IndexOf("{") -ge 0) {
-        $ins = $rawIns.Substring($rawIns.IndexOf("{")) | ConvertFrom-Json
-        if ($ins -and $ins.ok) {
-          $script:Stage2InspectInfo = $ins
-          if ($ins.shortSha) { $shortSha = [string]$ins.shortSha }
-          $ns = $ins.numstat
-          $prodNet = ([int]$ns.prodAdded) - ([int]$ns.prodDeleted)
-          $prodSign = if ($prodNet -gt 0) { "+$prodNet" } else { "$prodNet" }
-          $fileCount = if ($ns.files) { @($ns.files).Count } else { 0 }
-          $headlinePart = if ($ins.commitHeadline) { "`n📝 $($ins.commitHeadline)" } else { "" }
-          $statLine = "📦 $shortSha · prod +$($ns.prodAdded)/-$($ns.prodDeleted) (net $prodSign) · test +$($ns.testAdded)/-$($ns.testDeleted) · $fileCount file(s)$headlinePart"
-        }
-      }
-    } catch {}
-  }
-
-  if ($statLine) {
-    $Stage2StatTb.Text = $statLine
-    $Stage2StatTb.Visibility = [System.Windows.Visibility]::Visible
-  } else {
-    $Stage2StatTb.Visibility = [System.Windows.Visibility]::Collapsed
-  }
-
+  $script:Stage2TranscriptHash = $null
+  $ChkIncludeTranscript.IsChecked = $false
   $TxtStage2Input.Text = ""
-  if ($Mode -eq "publish") {
-    $Stage2HeaderTb.Text = ($L.Stage2PubHeader -f $Sess.issueNumber, $shortSha)
-    $Stage2TranscriptGrid.Visibility = [System.Windows.Visibility]::Visible
-    $ChkIncludeTranscript.IsChecked = $false
+  $Stage2StatTb.Text = ""
+  $Stage2StatTb.Visibility = [System.Windows.Visibility]::Collapsed
+  $Stage2TranscriptGrid.Visibility = [System.Windows.Visibility]::Collapsed
+  $Stage2ConfirmBorder.Visibility = [System.Windows.Visibility]::Visible
+  $Stage2InputBorder.Visibility = if ($Mode -eq 'update') { [System.Windows.Visibility]::Collapsed } else { [System.Windows.Visibility]::Visible }
+  if ($Mode -eq 'publish') {
+    $Stage2HeaderTb.Text = $L.Stage2PubHeader -f $Sess.issueNumber, 'HEAD'
     $TxtStage2Input.ToolTip = $L.Stage2NoteTip
+    $Stage2TranscriptGrid.Visibility = [System.Windows.Visibility]::Visible
+  } elseif ($Mode -eq 'update') {
+    $Stage2HeaderTb.Text = if ($tr) { "PR #$($Sess.prNumber) dalını güncelle" } else { "Update the branch for PR #$($Sess.prNumber)" }
   } else {
-    $Stage2HeaderTb.Text = ($L.Stage2ContHeader -f $Sess.issueNumber)
-    $Stage2TranscriptGrid.Visibility = [System.Windows.Visibility]::Collapsed
+    $Stage2HeaderTb.Text = $L.Stage2ContHeader -f $Sess.issueNumber
     $TxtStage2Input.ToolTip = $L.Stage2PromptTip
   }
-  $Stage2ConfirmBorder.Visibility = [System.Windows.Visibility]::Visible
+  try {
+    if (-not $Sess.repo -or -not $Sess.requestId -or -not $Sess.handoffId -or -not (Test-Path -LiteralPath $HandoffScript)) {
+      throw $(if ($tr) { "Oturum kimliği veya çalıştırıcı eksik." } else { "The session identity or launcher is missing." })
+    }
+    $env:OPENCLAW_RADAR_WORKSPACE = $HudRoot
+    $operation = if ($Mode -eq 'update') { 'preview-update' } else { 'inspect-candidate' }
+    $argv = @('--mode',$operation,'--repo',[string]$Sess.repo,'--issue',[string]$Sess.issueNumber,'--expected-handoff-id',[string]$Sess.handoffId,'--expected-request-id',[string]$Sess.requestId)
+    if ($Sess.turnId) { $argv += @('--expected-turn-id',[string]$Sess.turnId) }
+    $ins = ((& node $HandoffScript @argv 2>$null) -join [Environment]::NewLine) | ConvertFrom-Json
+    if (-not $ins -or -not $ins.ok) { throw $(if ($ins.message) { [string]$ins.message } else { $L.FooterFailed }) }
+    if ($ins.repo -ne $Sess.repo -or $ins.issueNumber -ne $Sess.issueNumber -or $ins.requestId -cne $Sess.requestId -or
+        $ins.handoffId -cne $Sess.handoffId -or [string]$ins.turnId -cne [string]$Sess.turnId) {
+      throw $(if ($tr) { "Seçilen tur değişti. Kartı yeniden açın." } else { "The selected turn changed. Reopen the card." })
+    }
+    if ($Mode -eq 'update') {
+      if ($ins.prNumber -ne $Sess.prNumber -or $ins.localSha -notmatch '^[0-9a-f]{40}$' -or $ins.remoteSha -notmatch '^[0-9a-f]{40}$' -or $ins.localSha -ne $Sess.headSha) {
+        throw $(if ($tr) { "PR veya yerel/uzak commit doğrulanamadı." } else { "Could not verify the PR or its local and remote commits." })
+      }
+      $Stage2StatTb.Text = "$($ins.repo)#$($ins.prNumber) · $($ins.branchName)" + [Environment]::NewLine +
+        "$($ins.remoteSha) → $($ins.localSha)" + [Environment]::NewLine + [string]$ins.statSummary
+    } elseif ($Mode -eq 'publish') {
+      if ($Sess.prNumber -or $ins.prNumber -or $ins.phase -ne 'settled' -or $ins.headSha -notmatch '^[0-9a-f]{40}$' -or $ins.headSha -ne $Sess.headSha) {
+        throw $(if ($tr) { "Worktree HEAD ile doğrulanmış Stage-1 adayı eşleşmiyor veya PR zaten bağlı." } else { "The worktree HEAD does not match the verified Stage-1 candidate, or a PR is already bound." })
+      }
+      $Stage2HeaderTb.Text = $L.Stage2PubHeader -f $Sess.issueNumber, $ins.shortSha
+      $ns = $ins.numstat
+      $Stage2StatTb.Text = "$($ins.headSha)" + [Environment]::NewLine +
+        "prod +$($ns.prodAdded)/-$($ns.prodDeleted) · test +$($ns.testAdded)/-$($ns.testDeleted)" +
+        [Environment]::NewLine + [string]$ins.statSummary
+    } else {
+      $Stage2StatTb.Text = [string]$ins.summary
+    }
+    if ($Stage2StatTb.Text) { $Stage2StatTb.Visibility = [System.Windows.Visibility]::Visible }
+    $script:Stage2InspectInfo = $ins
+  } catch {
+    $script:Stage2InlineError = $_.Exception.Message
+  }
 }
 
 function Update-FocusPlaceholderVisibility {
@@ -1499,6 +1542,14 @@ function Add-SectionHeader([string]$Title, [string]$FgHex) {
 }
 
 function Add-PrCard($Item, $Pal) {
+  $linked = Find-SessionForPR $Item
+  if ($linked) {
+    if (-not (Test-WorkArchived 'local' $linked)) {
+      Add-RadarWorkLink (Get-LocalWorkRows @($linked)) $Pal $Item
+      return
+    }
+    if ($Item.ownership -ne 'authored') {return}
+  }
   $L = Get-LangTable
   $spec = Get-PrVisualSpec $Item $Pal
   $isUnchanged = ($Item.changeState -eq "unchanged")
@@ -1555,6 +1606,8 @@ function Add-PrCard($Item, $Pal) {
   $titleTb.FontWeight = if ($isUnchanged) { [System.Windows.FontWeights]::Normal } else { [System.Windows.FontWeights]::Medium }
   $titleTb.TextTrimming = [System.Windows.TextTrimming]::CharacterEllipsis
   [void]$bodyStack.Children.Add($titleTb)
+  Add-RoboCardControls $bodyStack (New-RoboCardContext $Item.repo $Item.number 'pr' 0 $Item.untrustedTitle $Item.headRefOid) $Pal
+  if ($Item.ownership -eq 'authored') { Add-RoboPrWorkControl $bodyStack $Item $Pal }
 
   [void]$rowGrid.Children.Add($bodyStack)
   $card.Child = $rowGrid
@@ -1652,6 +1705,8 @@ function Add-CandidateCard($Cand, $Pal) {
     [void]$bodyStack.Children.Add($pathTb)
   }
 
+  $candRepo = if ($Cand.repo) { $Cand.repo } else { $script:ConfigObj.watch.repo }
+  Add-RoboCardControls $bodyStack (New-RoboCardContext $candRepo $Cand.number 'issue' 0 $Cand.untrustedTitle $null) $Pal
   # Action buttons row
   $btnRow = [System.Windows.Controls.StackPanel]::new()
   $btnRow.Orientation = [System.Windows.Controls.Orientation]::Horizontal
@@ -1673,6 +1728,12 @@ function Add-CandidateCard($Cand, $Pal) {
     Update-HudView
   }.GetNewClosure())
   [void]$btnRow.Children.Add($claimBtn)
+  $workContext = New-RoboCardContext $candRepo $Cand.number 'issue' 0 $Cand.untrustedTitle $null
+  if ($workContext -and -not (Read-RoboWorkRecord $workContext)) {
+    $robo = New-WorkButton (Get-WorkText 'Robo ile çalış' 'Work with Robo') { Open-RoboWork $workContext }.GetNewClosure() $Pal
+    [Windows.Automation.AutomationProperties]::SetAutomationId($robo, "RoboWorkStart-$($workContext.key)")
+    [void]$btnRow.Children.Add($robo)
+  }
 
   $candNum = [int]$Cand.number
   $dismissBtn = [System.Windows.Controls.Button]::new()
@@ -1736,6 +1797,8 @@ function Add-WatchDeltaCard($Ev, $Pal) {
     [void]$stack.Children.Add($chgTb)
   }
 
+  $evRepo = if ($Ev.repo) { $Ev.repo } else { $script:ConfigObj.watch.repo }
+  Add-RoboCardControls $stack (New-RoboCardContext $evRepo $Ev.number $Ev.kind 0 $Ev.title $Ev.headRefOid) $Pal
   $url = [string]$Ev.url
   $card.Add_MouseLeftButtonUp({
     if ($url -match "^https://github\.com/") { Start-Process $url }
@@ -1745,219 +1808,6 @@ function Add-WatchDeltaCard($Ev, $Pal) {
   [void]$CardsStack.Children.Add($card)
 }
 
-function Add-ActiveSessionCard($Sess, $Pal) {
-  $L = Get-LangTable
-  $phase = ([string]$Sess.phase).ToLowerInvariant()
-
-  $accentHex = $Pal.AccentWatch
-  $pillText = $phase.ToUpperInvariant()
-  $pillBg = $Pal.PrNumBg
-  $pillBd = $Pal.PrNumBorder
-  $pillFg = $Pal.PrNumFg
-
-  if ($phase -eq "settled") {
-    $accentHex = $Pal.AccentReady
-    $shortSha = if ($Sess.headSha) { " · " + ([string]$Sess.headSha).Substring(0, [math]::Min(8, ([string]$Sess.headSha).Length)) } else { "" }
-    $pillText = "$($L.PhaseSettled)$shortSha"
-    $pillBg = $Pal.BadgeReadyBg; $pillBd = $Pal.BadgeReadyBorder; $pillFg = $Pal.BadgeReadyFg
-  } elseif ($phase -eq "running") {
-    $accentHex = $Pal.AccentGold
-    $pillText = $L.PhaseRunning
-    $pillBg = $Pal.BadgeGoldBg; $pillBd = $Pal.BadgeGoldBorder; $pillFg = $Pal.BadgeGoldFg
-  } elseif ($phase -eq "published") {
-    $accentHex = $Pal.AccentReview
-    $prNumDisp = if ($Sess.prNumber) { $Sess.prNumber } else { "?" }
-    $pillText = ($L.PhasePublished -f $prNumDisp)
-    $pillBg = $Pal.BadgeReviewBg; $pillBd = $Pal.BadgeReviewBorder; $pillFg = $Pal.BadgeReviewFg
-  } elseif ($phase -eq "failed") {
-    $accentHex = $Pal.AccentFail
-    $pillText = $L.PhaseFailed
-    $pillBg = $Pal.BadgeFailBg; $pillBd = $Pal.BadgeFailBorder; $pillFg = $Pal.BadgeFailFg
-  } elseif ($phase -eq "stopped") {
-    $accentHex = $Pal.AccentWatch
-    $pillText = $L.PhaseStopped
-    $pillBg = $Pal.BadgeWatchBg; $pillBd = $Pal.BadgeWatchBorder; $pillFg = $Pal.BadgeWatchFg
-  }
-
-  $card = [System.Windows.Controls.Border]::new()
-  $card.Background = ConvertFrom-BrushHex $(if ($phase -eq "settled") { $Pal.RowBg } else { $Pal.DrawerBg })
-  $card.BorderBrush = ConvertFrom-BrushHex $(if ($phase -eq "settled") { $Pal.BadgeReadyBorder } else { $Pal.DrawerBorder })
-  $card.BorderThickness = [System.Windows.Thickness]::new($(if ($phase -eq "settled") { 1.3 } else { 1 }))
-  $card.CornerRadius = [System.Windows.CornerRadius]::new(8)
-  $card.Margin = [System.Windows.Thickness]::new(0, 0, 0, 5)
-
-  $rowGrid = [System.Windows.Controls.Grid]::new()
-  $colAccent = [System.Windows.Controls.ColumnDefinition]::new()
-  $colAccent.Width = [System.Windows.GridLength]::new(4.5)
-  $colBody = [System.Windows.Controls.ColumnDefinition]::new()
-  $colBody.Width = [System.Windows.GridLength]::new(1, [System.Windows.GridUnitType]::Star)
-  [void]$rowGrid.ColumnDefinitions.Add($colAccent)
-  [void]$rowGrid.ColumnDefinitions.Add($colBody)
-
-  $stripe = [System.Windows.Controls.Border]::new()
-  $stripe.Background = ConvertFrom-BrushHex $accentHex
-  $stripe.CornerRadius = [System.Windows.CornerRadius]::new(7, 0, 0, 7)
-  [System.Windows.Controls.Grid]::SetColumn($stripe, 0)
-  [void]$rowGrid.Children.Add($stripe)
-
-  $bodyStack = [System.Windows.Controls.StackPanel]::new()
-  $bodyStack.Margin = [System.Windows.Thickness]::new(8, 5.5, 8, 5.5)
-  [System.Windows.Controls.Grid]::SetColumn($bodyStack, 1)
-
-  $topWrap = [System.Windows.Controls.WrapPanel]::new()
-  $topWrap.Orientation = [System.Windows.Controls.Orientation]::Horizontal
-  $topWrap.Margin = [System.Windows.Thickness]::new(0, 0, 0, 2)
-
-  $issNum = [int]$Sess.issueNumber
-  $repoSlug = if ($Sess.repo) { [string]$Sess.repo } else { "openclaw/openclaw" }
-  $issUrl = "https://github.com/$repoSlug/issues/$issNum"
-  $numPill = New-BadgePill "#$issNum" $Pal.PrNumBg $Pal.PrNumBorder $Pal.PrNumFg $true
-  $numPill.Cursor = [System.Windows.Input.Cursors]::Hand
-  $numPill.Add_MouseLeftButtonUp({ Start-Process $issUrl }.GetNewClosure())
-  [void]$topWrap.Children.Add($numPill)
-  [void]$topWrap.Children.Add((New-BadgePill $pillText $pillBg $pillBd $pillFg $true))
-
-  if ($Sess.targetLabel) {
-    $shortTarget = ([string]$Sess.targetLabel) -replace "\s*\(WSL\)\s*$", ""
-    [void]$topWrap.Children.Add((New-BadgePill $shortTarget $Pal.BadgeWatchBg $Pal.BadgeWatchBorder $Pal.BadgeWatchFg $false))
-  }
-  [void]$bodyStack.Children.Add($topWrap)
-
-  $detailText = if ($Sess.summary) { [string]$Sess.summary } elseif ($Sess.directiveReason) { [string]$Sess.directiveReason } elseif ($Sess.errorMessage) { [string]$Sess.errorMessage } else { "" }
-  if ($detailText) {
-    $subLine = [System.Windows.Controls.TextBlock]::new()
-    $subLine.Text = $detailText
-    $subLine.FontSize = 10
-    $subLine.Foreground = ConvertFrom-BrushHex $Pal.SubFg
-    $subLine.TextWrapping = [System.Windows.TextWrapping]::Wrap
-    $subLine.MaxHeight = 30
-    $subLine.TextTrimming = [System.Windows.TextTrimming]::CharacterEllipsis
-    $subLine.ToolTip = $detailText
-    [void]$bodyStack.Children.Add($subLine)
-  }
-
-  $btnWrap = [System.Windows.Controls.WrapPanel]::new()
-  $btnWrap.Orientation = [System.Windows.Controls.Orientation]::Horizontal
-  $btnWrap.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Right
-  $btnWrap.Margin = [System.Windows.Thickness]::new(0, 4, 0, 0)
-
-  $sessRef = $Sess
-  if ($phase -eq "settled") {
-    $pubBtn = [System.Windows.Controls.Button]::new()
-    $pubBtn.Content = $L.BtnStage2Publish
-    $pubBtn.FontSize = 9.5
-    $pubBtn.FontWeight = [System.Windows.FontWeights]::Bold
-    $pubBtn.Padding = [System.Windows.Thickness]::new(7, 2.5, 7, 2.5)
-    $pubBtn.Margin = [System.Windows.Thickness]::new(0, 0, 4, 2)
-    $pubBtn.BorderThickness = [System.Windows.Thickness]::new(1)
-    $pubBtn.Cursor = [System.Windows.Input.Cursors]::Hand
-    Set-StyledButton $pubBtn $Pal.PrimaryBtnBg $Pal.PrimaryBtnBorder $Pal.PrimaryBtnFg
-    $pubBtn.Add_Click({
-      Open-Stage2Dialog $sessRef "publish"
-      Update-HudView
-    }.GetNewClosure())
-    [void]$btnWrap.Children.Add($pubBtn)
-  }
-
-  if ($phase -eq "published" -and $Sess.prUrl) {
-    $prUrlStr = [string]$Sess.prUrl
-    $prBtn = [System.Windows.Controls.Button]::new()
-    $prBtn.Content = ($L.BtnOpenPr -f $Sess.prNumber)
-    $prBtn.FontSize = 9.5
-    $prBtn.FontWeight = [System.Windows.FontWeights]::Bold
-    $prBtn.Padding = [System.Windows.Thickness]::new(7, 2.5, 7, 2.5)
-    $prBtn.Margin = [System.Windows.Thickness]::new(0, 0, 4, 2)
-    $prBtn.BorderThickness = [System.Windows.Thickness]::new(1)
-    $prBtn.Cursor = [System.Windows.Input.Cursors]::Hand
-    Set-StyledButton $prBtn $Pal.TileP2Bg $Pal.TileP2Border $Pal.TileP2Fg
-    $prBtn.Add_Click({
-      if ($prUrlStr -match "^https://github\.com/") { Start-Process $prUrlStr }
-    }.GetNewClosure())
-    [void]$btnWrap.Children.Add($prBtn)
-  }
-
-  if ($phase -in @("settled", "failed", "stopped")) {
-    $contBtn = [System.Windows.Controls.Button]::new()
-    $contBtn.Content = $L.BtnContinueSess
-    $contBtn.FontSize = 9.5
-    $contBtn.FontWeight = [System.Windows.FontWeights]::SemiBold
-    $contBtn.Padding = [System.Windows.Thickness]::new(6.5, 2.5, 6.5, 2.5)
-    $contBtn.Margin = [System.Windows.Thickness]::new(0, 0, 4, 2)
-    $contBtn.BorderThickness = [System.Windows.Thickness]::new(1)
-    $contBtn.Cursor = [System.Windows.Input.Cursors]::Hand
-    Set-StyledButton $contBtn $Pal.ActionBtnBg $Pal.ActionBtnBorder $Pal.ActionBtnFg
-    $contBtn.Add_Click({
-      Open-Stage2Dialog $sessRef "continue"
-      Update-HudView
-    }.GetNewClosure())
-    [void]$btnWrap.Children.Add($contBtn)
-  }
-
-  if ($phase -eq "running") {
-    $stopBtn = [System.Windows.Controls.Button]::new()
-    $stopBtn.Content = $L.BtnAbortSess
-    $stopBtn.FontSize = 9.5
-    $stopBtn.FontWeight = [System.Windows.FontWeights]::SemiBold
-    $stopBtn.Padding = [System.Windows.Thickness]::new(6.5, 2.5, 6.5, 2.5)
-    $stopBtn.Margin = [System.Windows.Thickness]::new(0, 0, 4, 2)
-    $stopBtn.BorderThickness = [System.Windows.Thickness]::new(1)
-    $stopBtn.Cursor = [System.Windows.Input.Cursors]::Hand
-    Set-StyledButton $stopBtn $Pal.BadgeFailBg $Pal.BadgeFailBorder $Pal.BadgeFailFg
-    $stopBtn.Add_Click({
-      $env:OPENCLAW_RADAR_WORKSPACE = $HudRoot
-      & node $HandoffScript --mode abort-session --issue "$issNum" 2>$null | Out-Null
-      Reload-LocalAuxState
-      Update-HudView
-    }.GetNewClosure())
-    [void]$btnWrap.Children.Add($stopBtn)
-  }
-
-  if ($Sess.worktreePath) {
-    $wtPath = [string]$Sess.worktreePath
-    $wtBtn = [System.Windows.Controls.Button]::new()
-    $wtBtn.Content = $L.BtnOpenWorktree
-    $wtBtn.FontSize = 9.5
-    $wtBtn.Padding = [System.Windows.Thickness]::new(6, 2.5, 6, 2.5)
-    $wtBtn.Margin = [System.Windows.Thickness]::new(0, 0, 4, 2)
-    $wtBtn.BorderThickness = [System.Windows.Thickness]::new(1)
-    $wtBtn.Cursor = [System.Windows.Input.Cursors]::Hand
-    Set-StyledButton $wtBtn $Pal.ActionBtnBg $Pal.ActionBtnBorder $Pal.ActionBtnFg
-    $wtBtn.Add_Click({
-      if ($wtPath.StartsWith("/")) {
-        Start-Process "explorer.exe" -ArgumentList ("\\wsl$\Ubuntu" + ($wtPath -replace "/", "\"))
-      } elseif (Test-Path -LiteralPath $wtPath) {
-        Start-Process "explorer.exe" -ArgumentList $wtPath
-      }
-    }.GetNewClosure())
-    [void]$btnWrap.Children.Add($wtBtn)
-  }
-
-  if ($phase -ne "running") {
-    $disBtn = [System.Windows.Controls.Button]::new()
-    $disBtn.Content = $L.BtnDismissCand
-    $disBtn.FontSize = 9.5
-    $disBtn.Padding = [System.Windows.Thickness]::new(5.5, 2.5, 5.5, 2.5)
-    $disBtn.Margin = [System.Windows.Thickness]::new(0, 0, 0, 2)
-    $disBtn.BorderThickness = [System.Windows.Thickness]::new(1)
-    $disBtn.Cursor = [System.Windows.Input.Cursors]::Hand
-    Set-StyledButton $disBtn $Pal.ActionBtnBg $Pal.ActionBtnBorder $Pal.SubFg
-    $disBtn.Add_Click({
-      $env:OPENCLAW_RADAR_WORKSPACE = $HudRoot
-      & node $HandoffScript --mode dismiss-session --issue "$issNum" 2>$null | Out-Null
-      if ($null -ne $script:PendingStage2Session -and [int]$script:PendingStage2Session.issueNumber -eq $issNum) {
-        $script:PendingStage2Session = $null
-      }
-      Reload-LocalAuxState
-      Update-HudView
-    }.GetNewClosure())
-    [void]$btnWrap.Children.Add($disBtn)
-  }
-
-  [void]$bodyStack.Children.Add($btnWrap)
-  [void]$rowGrid.Children.Add($bodyStack)
-  $card.Child = $rowGrid
-  [void]$CardsStack.Children.Add($card)
-}
 
 function Add-TrackedSummarySection($Pal) {
   $L = Get-LangTable
@@ -2066,8 +1916,103 @@ function Add-TrackedSummarySection($Pal) {
     [System.Windows.Controls.Grid]::SetColumn($unBtn, 1)
     [void]$rg.Children.Add($unBtn)
 
-    $row.Child = $rg
+    $stack = [System.Windows.Controls.StackPanel]::new()
+    [void]$stack.Children.Add($rg)
+    $trRepo = if ($trItem.repo) { $trItem.repo } else { $script:ConfigObj.watch.repo }
+    Add-RoboCardControls $stack (New-RoboCardContext $trRepo $trItem.number $trItem.kind 0 $trItem.title $trItem.headRefOid) $Pal
+    $row.Child = $stack
     [void]$CardsStack.Children.Add($row)
+  }
+}
+
+function Add-DirectIssueBar($Pal) {
+  $draft = if ($script:DirectIssueInput) { $script:DirectIssueInput.Text } else { '' }
+  # Quick direct #Issue handoff bar (launch handoff on any issue number, even if already claimed)
+  $directGrid = [System.Windows.Controls.Grid]::new()
+  $directGrid.Margin = [System.Windows.Thickness]::new(0, 2, 0, 6)
+  $dc0 = [System.Windows.Controls.ColumnDefinition]::new()
+  $dc0.Width = [System.Windows.GridLength]::new(1, [System.Windows.GridUnitType]::Star)
+  $dc1 = [System.Windows.Controls.ColumnDefinition]::new()
+  $dc1.Width = [System.Windows.GridLength]::Auto
+  [void]$directGrid.ColumnDefinitions.Add($dc0)
+  [void]$directGrid.ColumnDefinitions.Add($dc1)
+  $dc2 = [System.Windows.Controls.ColumnDefinition]::new()
+  $dc2.Width = [System.Windows.GridLength]::Auto
+  [void]$directGrid.ColumnDefinitions.Add($dc2)
+
+  $directBorder = [System.Windows.Controls.Border]::new()
+  $directBorder.Background = ConvertFrom-BrushHex $Pal.InputBg
+  $directBorder.BorderBrush = ConvertFrom-BrushHex $Pal.InputBorder
+  $directBorder.BorderThickness = [System.Windows.Thickness]::new(1)
+  $directBorder.CornerRadius = [System.Windows.CornerRadius]::new(6)
+  $directBorder.Padding = [System.Windows.Thickness]::new(7, 3, 7, 3)
+  $directBorder.Margin = [System.Windows.Thickness]::new(0, 0, 4, 0)
+
+  $directTb = [System.Windows.Controls.TextBox]::new()
+  $directTb.Text = $draft
+  $directTb.Background = [System.Windows.Media.Brushes]::Transparent
+  $directTb.BorderThickness = [System.Windows.Thickness]::new(0)
+  $directTb.Foreground = ConvertFrom-BrushHex $Pal.TitleFg
+  $directTb.CaretBrush = ConvertFrom-BrushHex $Pal.TitleFg
+  $directTb.FontSize = 11
+  $directTb.ToolTip = if ((Get-EffectiveLang) -eq "tr") { "Doğrudan issue numarası veya URL girin (örn: 201468)" } else { "Enter issue number or URL directly (e.g. 201468)" }
+  [Windows.Automation.AutomationProperties]::SetAutomationId($directTb, 'RoboWorkIssueNumber')
+  $directBorder.Child = $directTb
+  [System.Windows.Controls.Grid]::SetColumn($directBorder, 0)
+  [void]$directGrid.Children.Add($directBorder)
+
+  $directBtn = [System.Windows.Controls.Button]::new()
+  $directBtn.Content = if ((Get-EffectiveLang) -eq "tr") { "🚀 #Issue Başlat" } else { "🚀 #Issue Handoff" }
+  $directBtn.FontSize = 10
+  $directBtn.FontWeight = [System.Windows.FontWeights]::Bold
+  $directBtn.Padding = [System.Windows.Thickness]::new(8, 3.5, 8, 3.5)
+  $directBtn.BorderThickness = [System.Windows.Thickness]::new(1)
+  $directBtn.Cursor = [System.Windows.Input.Cursors]::Hand
+  Set-StyledButton $directBtn $Pal.PrimaryBtnBg $Pal.PrimaryBtnBorder $Pal.PrimaryBtnFg
+  $defaultRepo = if ($script:ConfigObj.watch.repo) { $script:ConfigObj.watch.repo } elseif ($script:ConfigObj.repositories) { @($script:ConfigObj.repositories)[0] } else { 'openclaw/openclaw' }
+  $openDirectFn = {
+    $rawVal = $directTb.Text.Trim()
+    if ($rawVal -match "(\d+)\s*$") {
+      $num = [int]$Matches[1]
+      Open-HandoffConfirmDialog ([pscustomobject]@{ number = $num; repo = $defaultRepo })
+      Update-HudView
+    }
+  }.GetNewClosure()
+  $directBtn.Add_Click($openDirectFn)
+  $directTb.Add_KeyDown({
+    param($s, $ev)
+    if ($ev.Key -eq [System.Windows.Input.Key]::Return) {
+      $ev.Handled = $true
+      & $openDirectFn
+    }
+  }.GetNewClosure())
+  [System.Windows.Controls.Grid]::SetColumn($directBtn, 1)
+  [void]$directGrid.Children.Add($directBtn)
+  $workBtn = New-WorkButton (Get-WorkText 'Robo ile çalış' 'Work with Robo') {
+    $context = Resolve-RoboWorkIssueInput $directTb.Text $defaultRepo
+    if ($context) { Open-RoboWork $context }
+    else { Show-WorkDocument 'Robo' (Get-WorkText 'Issue numarasını veya tam GitHub issue bağlantısını girin.' 'Enter an issue number or a full GitHub issue URL.') }
+  }.GetNewClosure() $Pal
+  [Windows.Automation.AutomationProperties]::SetAutomationId($workBtn, 'RoboWorkDirect')
+  [System.Windows.Controls.Grid]::SetColumn($workBtn, 2)
+  [void]$directGrid.Children.Add($workBtn)
+  $script:DirectIssueGrid = $directGrid
+  $script:DirectIssueInput = $directTb
+  [void]$CardsStack.Children.Add($directGrid)
+}
+
+function Reset-HudCardList($Pal) {
+  $entryStyle = @($script:CurrentTheme, (Get-EffectiveLang), $script:ConfigObj.watch.repo, @($script:ConfigObj.repositories)[0]) -join '|'
+  if ($script:ActiveFilter -eq 'CAND' -and $script:DirectIssueGrid -and $CardsStack.Children.Count -gt 0 -and
+      $CardsStack.Children[0] -eq $script:DirectIssueGrid -and $entryStyle -ceq $script:DirectIssueStyle) {
+    # Background completions can redraw the cards while the operator is entering another issue.
+    if ($CardsStack.Children.Count -gt 1) { $CardsStack.Children.RemoveRange(1, $CardsStack.Children.Count - 1) }
+    return
+  }
+  $CardsStack.Children.Clear()
+  if ($script:ActiveFilter -eq 'CAND') {
+    Add-DirectIssueBar $Pal
+    $script:DirectIssueStyle = $entryStyle
   }
 }
 
@@ -2173,7 +2118,7 @@ function Update-HudView {
     $BtnCancelStage2.Content = $L.HandoffCancelBtn
     $BtnCancelStage2.IsEnabled = (-not $script:IsRunningStage2)
     Set-StyledButton $BtnCancelStage2 $Pal.ActionBtnBg $Pal.ActionBtnBorder $Pal.ActionBtnFg
-    $confirmLbl = if ($script:IsRunningStage2) { $L.Stage2RunningBtn } elseif ($script:Stage2Mode -eq "publish") { $L.Stage2ConfirmPubBtn } else { $L.Stage2ConfirmContBtn }
+    $confirmLbl = if ($script:IsRunningStage2) { $L.Stage2RunningBtn } elseif ($script:Stage2Mode -eq "publish") { $L.Stage2ConfirmPubBtn } elseif ($script:Stage2Mode -eq "update") { Get-WorkText 'PR dalını güncelle' 'Update PR branch' } else { $L.Stage2ConfirmContBtn }
     $BtnConfirmStage2.Content = $confirmLbl
     $BtnConfirmStage2.IsEnabled = (-not $script:IsRunningStage2)
     Set-StyledButton $BtnConfirmStage2 $Pal.PrimaryBtnBg $Pal.PrimaryBtnBorder $Pal.PrimaryBtnFg
@@ -2203,7 +2148,22 @@ function Update-HudView {
   $BtnTheme.Content = if ($script:CurrentTheme -eq "dark") { $L.ToggleSticky } else { $L.ToggleDark }
   Set-StyledButton $BtnTheme $Pal.ActionBtnBg $Pal.ActionBtnBorder $Pal.ActionBtnFg
 
-  $CardsStack.Children.Clear()
+  $BtnNightMode.Content = if ($script:NightHome) { 'Radar' } else { Get-WorkText 'İşler' 'Work' }
+  Set-StyledButton $BtnNightMode $Pal.ActionBtnBg $Pal.ActionBtnBorder $Pal.ActionBtnFg
+  $RadarFocusPanel.Visibility = if ($script:NightHome) {'Collapsed'} else {'Visible'}
+  $Window.FindName('KpiGrid').Visibility = $RadarFocusPanel.Visibility
+  if ($script:NightHome) {
+    $CardsStack.Children.Clear()
+    $script:DirectIssueGrid=$null
+    $HeaderSub.Text='  ·  '+(Get-WorkText 'İş oturumları' 'Work sessions')
+    $BtnRefresh.Content='↻'; $BtnPin.Content=if($Window.Topmost){'◆'}else{'◇'}
+    $BtnNightMode.ToolTip=Get-WorkText 'Radar, analiz ve yeni iş başlatma' 'Radar, analysis and new work'
+    Add-RoboWorkSection $Pal @($script:ActiveSessions | Where-Object { !(Test-WorkArchived 'local' $_) })
+    Add-ArchivedSessionSection $Pal
+    Update-TrayVisuals
+    return
+  }
+  Reset-HudCardList $Pal
 
   $activeCandidates = @()
   if ($script:WatchReport -and $script:WatchReport.activeCandidates) {
@@ -2211,6 +2171,17 @@ function Update-HudView {
   } elseif ($script:WatchState -and $script:WatchState.activeCandidates) {
     $activeCandidates = @($script:WatchState.activeCandidates)
   }
+  $claimed = @{}
+  foreach ($sess in $script:ActiveSessions) { $claimed["$($sess.repo)#$($sess.issueNumber)"] = $true }
+  foreach ($archived in $script:LifecycleItems.Values) {
+    if ($archived.running -and $archived.kind -in @('local','robo')) {
+      $claimed["$($archived.repo)#$(Get-LifecycleIssue $archived)"]=$true
+    }
+  }
+  $activeCandidates = @($activeCandidates | Where-Object {
+    $repo = if ($_.repo) { $_.repo } else { $script:ConfigObj.watch.repo }
+    !$claimed.ContainsKey("$repo#$($_.number)")
+  })
   $deltaEvents = @()
   if ($script:WatchReport -and $script:WatchReport.deltaEvents) {
     $deltaEvents = @($script:WatchReport.deltaEvents)
@@ -2225,11 +2196,17 @@ function Update-HudView {
   $TileCandLabel.Foreground = ConvertFrom-BrushHex $Pal.TileCandFg
 
   if (-not $script:CachedData -or -not $script:CachedData.Score) {
+    if ($script:ActiveFilter -in @('ALL', 'CAND')) {
+      $sessionsList = @($script:ActiveSessions | Where-Object { -not (Test-WorkArchived 'local' $_) })
+      Add-RoboWorkSection $Pal $sessionsList -Overview
+      Add-ArchivedSessionSection $Pal
+    }
     if ($script:ActiveFilter -eq "CAND") {
       foreach ($cand in $activeCandidates) { Add-CandidateCard $cand $Pal }
     } else {
       $emptyTb = [System.Windows.Controls.TextBlock]::new()
       $emptyTb.Text = $L.EmptyState
+      if ($CardsStack.Children.Count -gt 0) { $emptyTb.Visibility = 'Collapsed' }
       $emptyTb.Foreground = ConvertFrom-BrushHex $Pal.SubFg
       $emptyTb.TextWrapping = [System.Windows.TextWrapping]::Wrap
       $emptyTb.Margin = [System.Windows.Thickness]::new(8, 20, 8, 20)
@@ -2277,69 +2254,8 @@ function Update-HudView {
   $TileP34Label.Foreground = ConvertFrom-BrushHex $Pal.TileP34Fg
 
   if ($script:ActiveFilter -eq "CAND") {
-    # Quick direct #Issue handoff bar (launch handoff on any issue number, even if already claimed)
-    $directGrid = [System.Windows.Controls.Grid]::new()
-    $directGrid.Margin = [System.Windows.Thickness]::new(0, 2, 0, 6)
-    $dc0 = [System.Windows.Controls.ColumnDefinition]::new()
-    $dc0.Width = [System.Windows.GridLength]::new(1, [System.Windows.GridUnitType]::Star)
-    $dc1 = [System.Windows.Controls.ColumnDefinition]::new()
-    $dc1.Width = [System.Windows.GridLength]::Auto
-    [void]$directGrid.ColumnDefinitions.Add($dc0)
-    [void]$directGrid.ColumnDefinitions.Add($dc1)
-
-    $directBorder = [System.Windows.Controls.Border]::new()
-    $directBorder.Background = ConvertFrom-BrushHex $Pal.InputBg
-    $directBorder.BorderBrush = ConvertFrom-BrushHex $Pal.InputBorder
-    $directBorder.BorderThickness = [System.Windows.Thickness]::new(1)
-    $directBorder.CornerRadius = [System.Windows.CornerRadius]::new(6)
-    $directBorder.Padding = [System.Windows.Thickness]::new(7, 3, 7, 3)
-    $directBorder.Margin = [System.Windows.Thickness]::new(0, 0, 4, 0)
-
-    $directTb = [System.Windows.Controls.TextBox]::new()
-    $directTb.Background = [System.Windows.Media.Brushes]::Transparent
-    $directTb.BorderThickness = [System.Windows.Thickness]::new(0)
-    $directTb.Foreground = ConvertFrom-BrushHex $Pal.TitleFg
-    $directTb.CaretBrush = ConvertFrom-BrushHex $Pal.TitleFg
-    $directTb.FontSize = 11
-    $directTb.ToolTip = if ((Get-EffectiveLang) -eq "tr") { "Doğrudan issue numarası veya URL girin (örn: 201468)" } else { "Enter issue number or URL directly (e.g. 201468)" }
-    $directBorder.Child = $directTb
-    [System.Windows.Controls.Grid]::SetColumn($directBorder, 0)
-    [void]$directGrid.Children.Add($directBorder)
-
-    $directBtn = [System.Windows.Controls.Button]::new()
-    $directBtn.Content = if ((Get-EffectiveLang) -eq "tr") { "🚀 #Issue Başlat" } else { "🚀 #Issue Handoff" }
-    $directBtn.FontSize = 10
-    $directBtn.FontWeight = [System.Windows.FontWeights]::Bold
-    $directBtn.Padding = [System.Windows.Thickness]::new(8, 3.5, 8, 3.5)
-    $directBtn.BorderThickness = [System.Windows.Thickness]::new(1)
-    $directBtn.Cursor = [System.Windows.Input.Cursors]::Hand
-    Set-StyledButton $directBtn $Pal.PrimaryBtnBg $Pal.PrimaryBtnBorder $Pal.PrimaryBtnFg
-    $openDirectFn = {
-      $rawVal = $directTb.Text.Trim()
-      if ($rawVal -match "(\d+)\s*$") {
-        $num = [int]$Matches[1]
-        $defRepo = if ($script:ConfigObj -and $script:ConfigObj.watch -and $script:ConfigObj.watch.repo) { [string]$script:ConfigObj.watch.repo } elseif ($script:ConfigObj -and $script:ConfigObj.repositories -and @($script:ConfigObj.repositories).Count -gt 0) { [string]$script:ConfigObj.repositories[0] } else { "openclaw/openclaw" }
-        Open-HandoffConfirmDialog ([pscustomobject]@{ number = $num; repo = $defRepo })
-        Update-HudView
-      }
-    }.GetNewClosure()
-    $directBtn.Add_Click($openDirectFn)
-    $directTb.Add_KeyDown({
-      param($s, $ev)
-      if ($ev.Key -eq [System.Windows.Input.Key]::Return) {
-        $ev.Handled = $true
-        & $openDirectFn
-      }
-    }.GetNewClosure())
-    [System.Windows.Controls.Grid]::SetColumn($directBtn, 1)
-    [void]$directGrid.Children.Add($directBtn)
-    [void]$CardsStack.Children.Add($directGrid)
-
-    $sessionsList = if ($script:ActiveSessions) { @($script:ActiveSessions) } else { @() }
-    if ($sessionsList.Count -gt 0) {
-      Add-SectionHeader ($L.SecActiveHandoffs -f $sessionsList.Count) $Pal.TileP2Fg
-      foreach ($s in ($sessionsList | Select-Object -First 4)) { Add-ActiveSessionCard $s $Pal }
-    }
+    $sessionsList = @($script:ActiveSessions | Where-Object { -not (Test-WorkArchived 'local' $_) })
+    Add-RoboWorkSection $Pal $sessionsList -Overview
 
     Add-SectionHeader ($L.SecWatchDeltas -f $deltaEvents.Count) $Pal.BadgeNewFg
     if ($deltaEvents.Count -eq 0) {
@@ -2368,13 +2284,15 @@ function Update-HudView {
     Add-TrackedSummarySection $Pal
   } else {
     if ($script:ActiveFilter -eq "ALL") {
-      $actionableSessions = if ($script:ActiveSessions) {
-        @($script:ActiveSessions | Where-Object { ([string]$_.phase).ToLowerInvariant() -in @("running", "settled") })
-      } else { @() }
-      if ($actionableSessions.Count -gt 0) {
-        Add-SectionHeader ($L.SecActiveHandoffs -f $actionableSessions.Count) $Pal.TileP2Fg
-        foreach ($s in ($actionableSessions | Select-Object -First 4)) { Add-ActiveSessionCard $s $Pal }
+      $ranked = @{}
+      foreach ($pr in (@($p1Active) + @($p1Drafts) + @($p2List) + @($p3List) + @($p4List))) {
+        if ($pr.number) { $ranked["$($pr.repo)#$($pr.number)"] = $true }
       }
+      $actionableSessions = @($script:ActiveSessions | Where-Object {
+        (!$_.prNumber -or !$ranked.ContainsKey("$($_.repo)#$($_.prNumber)")) -and
+          -not (Test-WorkArchived 'local' $_)
+      })
+      Add-RoboWorkSection $Pal $actionableSessions -Overview
     }
 
     if ($script:ActiveFilter -in @("ALL", "P1") -and $p1Active.Count -gt 0) {
@@ -2405,6 +2323,7 @@ function Update-HudView {
     }
   }
 
+  if ($script:ActiveFilter -in @('ALL','CAND')) { Add-ArchivedSessionSection $Pal }
   if (-not $script:IsRefreshing -and -not $script:IsFocusing -and -not $script:IsLaunchingHandoff -and -not $script:IsRunningStage2) {
     $FooterStatus.Text = ($L.FooterIdle -f $score.changedCount, $script:HotKeyLabel)
   }
@@ -2556,6 +2475,7 @@ function Set-StartupEnabled([bool]$Enable) {
 function Invoke-ExitHud {
   if ($script:AllowExit) { return }
   $script:AllowExit = $true
+  Stop-RoboPendingConflicts
   Save-HudPrefs
   if ($PollTimer) { $PollTimer.Stop() }
   foreach ($j in @($script:SweepJob, $script:FocusJob, $script:HandoffJob, $script:Stage2Job)) {
@@ -2723,7 +2643,13 @@ function Start-CandidateHandoffLaunch {
 
   $cand = $script:PendingHandoffCandidate
   $agentObj = Get-SelectedHandoffAgentObject
+  if (-not $agentObj -and @($script:DetectedAgents.agents | Where-Object { $_ }).Count) {
+    $script:HandoffInlineError=Get-WorkText 'Robo tarayıcı hedefleri için Robo ile çalış düğmesini kullanın.' 'Use Work with Robo for Robo browser targets.'
+    Update-HudView
+    return
+  }
   $agentId = if ($agentObj) { [string]$agentObj.id } else { "" }
+  $requestedAt = [datetime]::UtcNow.ToString('o', [cultureinfo]::InvariantCulture)
   $sendClaim = [bool]$ChkSendClaim.IsChecked
   $claimBody = $TxtClaimComment.Text.Trim()
 
@@ -2740,87 +2666,105 @@ function Start-CandidateHandoffLaunch {
 
   $script:HandoffInlineError = ""
   $script:HandoffProgressText = if ((Get-EffectiveLang) -eq "tr") { "[1/4] #$($cand.number) doğrulanıyor..." } else { "[1/4] Verifying #$($cand.number)..." }
+  try {
+    $script:HandoffJob = Start-Job -ErrorAction Stop -ScriptBlock {
+      param($RootDirInner, $HandoffScriptInner, $RepoInner, $IssueNumInner, $AgentIdInner, $ClaimFileInner, $SendClaimInner, $RequestedAtInner)
+      $ErrorActionPreference = "Continue"
+      $env:OPENCLAW_RADAR_WORKSPACE = $RootDirInner
+      $argsList = @($HandoffScriptInner, "--mode", "launch", "--repo", $RepoInner, "--issue", "$IssueNumInner", "--agent-id", $AgentIdInner, "--requested-at", $RequestedAtInner)
+      if ($SendClaimInner -and $ClaimFileInner) {
+        $argsList += @("--claim-comment-file", $ClaimFileInner)
+      } else {
+        $argsList += @("--no-claim")
+      }
+      $errFile = Join-Path $RootDirInner "state\handoffs\launcher-stderr-$IssueNumInner.log"
+      $stdoutLines = & node @argsList 2>$errFile
+      $joined = ($stdoutLines | ForEach-Object { "$_" }) -join "`n"
+      if (-not $joined.Trim() -and (Test-Path -LiteralPath $errFile)) {
+        $errRaw = (Get-Content -LiteralPath $errFile -Raw -ErrorAction SilentlyContinue)
+        return (@{ ok = $false; message = $errRaw } | ConvertTo-Json -Compress)
+      }
+      return $joined
+    } -ArgumentList $HudRoot, $HandoffScript, ([string]$cand.repo), ([int]$cand.number), $agentId, $claimFile, $sendClaim, $requestedAt
+  } catch {
+    $script:HandoffInlineError = $_.Exception.Message
+    Update-HudView
+    return
+  }
+  $script:LaunchingHandoffCandidate = $cand
   $script:IsLaunchingHandoff = $true
+  $script:PendingHandoffCandidate = $null
   Update-HudView
-
-  $script:HandoffJob = Start-Job -ScriptBlock {
-    param($RootDirInner, $HandoffScriptInner, $RepoInner, $IssueNumInner, $AgentIdInner, $ClaimFileInner, $SendClaimInner)
-    $ErrorActionPreference = "Continue"
-    $env:OPENCLAW_RADAR_WORKSPACE = $RootDirInner
-    $argsList = @($HandoffScriptInner, "--mode", "launch", "--repo", $RepoInner, "--issue", "$IssueNumInner", "--agent-id", $AgentIdInner)
-    if ($SendClaimInner -and $ClaimFileInner) {
-      $argsList += @("--claim-comment-file", $ClaimFileInner)
-    } else {
-      $argsList += @("--no-claim")
-    }
-    $errFile = Join-Path $RootDirInner "state\handoffs\launcher-stderr-$IssueNumInner.log"
-    $stdoutLines = & node @argsList 2>$errFile
-    $joined = ($stdoutLines | ForEach-Object { "$_" }) -join "`n"
-    if (-not $joined.Trim() -and (Test-Path -LiteralPath $errFile)) {
-      $errRaw = (Get-Content -LiteralPath $errFile -Raw -ErrorAction SilentlyContinue)
-      return (@{ ok = $false; message = $errRaw } | ConvertTo-Json -Compress)
-    }
-    return $joined
-  } -ArgumentList $HudRoot, $HandoffScript, ([string]$cand.repo), ([int]$cand.number), $agentId, $claimFile, $sendClaim
+  $FooterStatus.Text = $script:HandoffProgressText
 }
 
 function Start-Stage2Execution {
   if ($script:IsRunningStage2 -or $null -eq $script:PendingStage2Session) { return }
-  if (-not (Test-Path -LiteralPath $HandoffScript)) { return }
-
   $sess = $script:PendingStage2Session
-  $issNum = [int]$sess.issueNumber
-  $repoSlug = if ($sess.repo) { [string]$sess.repo } else { "openclaw/openclaw" }
-  $modeToRun = if ($script:Stage2Mode -eq "publish") { "publish-pr" } else { "continue" }
-  $inputText = $TxtStage2Input.Text.Trim()
-  $incTranscript = ($modeToRun -eq "publish-pr") -and ([bool]$ChkIncludeTranscript.IsChecked)
-
-  if ($modeToRun -eq "continue" -and $inputText.Length -eq 0) {
-    $script:Stage2InlineError = if ((Get-EffectiveLang) -eq "tr") { "Lütfen oturuma gönderilecek devam talimatını yazın." } else { "Please enter a follow-up instruction to send." }
-    Update-HudView
-    return
+  $ins = $script:Stage2InspectInfo
+  $tr = (Get-EffectiveLang) -eq 'tr'
+  $mode = $script:Stage2Mode
+  $promptFile = $null
+  try {
+    if (-not $ins -or -not $ins.ok -or $mode -notin @('continue','publish','update') -or
+        $ins.repo -ne $sess.repo -or $ins.issueNumber -ne $sess.issueNumber -or $ins.handoffId -cne $sess.handoffId -or
+        $ins.requestId -cne $sess.requestId -or [string]$ins.turnId -cne [string]$sess.turnId) {
+      throw $(if ($tr) { "Güncel turu doğrulamak için kartı yeniden açın." } else { "Reopen the card to review the current turn." })
+    }
+    $command = @{ publish = 'publish-pr'; update = 'update-pr'; continue = 'continue' }[$mode]
+    $argv = @('--mode',$command,'--repo',[string]$ins.repo,'--issue',[string]$ins.issueNumber,
+      '--expected-handoff-id',[string]$ins.handoffId,'--expected-request-id',[string]$ins.requestId)
+    if ($ins.turnId) { $argv += @('--expected-turn-id',[string]$ins.turnId) }
+    if ($mode -eq 'publish') {
+      if ($ins.prNumber -or $ins.headSha -notmatch '^[0-9a-f]{40}$' -or $ins.headSha -ne $sess.headSha) {
+        throw $(if ($tr) { "Yayın adayı değişti." } else { "The publication candidate changed." })
+      }
+      $argv += @('--expected-local-sha',[string]$ins.headSha)
+      if ([bool]$ChkIncludeTranscript.IsChecked) {
+        if ($script:Stage2TranscriptHash -notmatch '^[a-f0-9]{64}$') {
+          throw $(if ($tr) { "Eklemek istediğiniz oturum kaydının önizlemesini açın." } else { "Preview the transcript before attaching it." })
+        }
+        $argv += @('--include-transcript','--transcript-hash',[string]$script:Stage2TranscriptHash)
+      }
+    } elseif ($mode -eq 'update') {
+      if ($ins.localSha -notmatch '^[0-9a-f]{40}$' -or $ins.remoteSha -notmatch '^[0-9a-f]{40}$' -or $ins.prNumber -ne $sess.prNumber) {
+        throw $(if ($tr) { "PR güncelleme önizlemesi geçersiz." } else { "The PR update preview is invalid." })
+      }
+      $argv += @('--expected-local-sha',[string]$ins.localSha,'--expected-remote-sha',[string]$ins.remoteSha,'--expected-pr',[string]$ins.prNumber)
+    }
+    $inputText = $TxtStage2Input.Text.Trim()
+    if ($mode -eq 'continue' -and -not $inputText) {
+      throw $(if ($tr) { "Devam talimatını yazın." } else { "Enter the follow-up instruction." })
+    }
+    $handoffsDir = Join-Path $StateDir 'handoffs'
+    [void][IO.Directory]::CreateDirectory($handoffsDir)
+    if ($mode -ne 'update' -and $inputText) {
+      $promptFile = Join-Path $handoffsDir ('stage2-input-' + [Guid]::NewGuid().ToString('N') + '.txt')
+      [IO.File]::WriteAllText($promptFile,$inputText,[Text.UTF8Encoding]::new($false))
+      $argv += @('--prompt-file',$promptFile)
+    }
+    # A single object protects argument boundaries when Start-Job serializes the command.
+    $jobInput = [pscustomobject]@{ root = $HudRoot; launcher = $HandoffScript; argv = [string[]]$argv; promptFile = $promptFile }
+    $script:Stage2Job = Start-Job -ArgumentList $jobInput -ScriptBlock {
+      param($JobInput)
+      try {
+        $env:OPENCLAW_RADAR_WORKSPACE = $JobInput.root
+        $cliArgs = [string[]]$JobInput.argv
+        $raw = (& node $JobInput.launcher @cliArgs 2>&1 | ForEach-Object { [string]$_ }) -join [Environment]::NewLine
+        try { $null = $raw | ConvertFrom-Json; return $raw }
+        catch { return (@{ ok = $false; message = $raw } | ConvertTo-Json -Compress) }
+      } finally {
+        if ($JobInput.promptFile) { Remove-Item -LiteralPath $JobInput.promptFile -Force -ErrorAction SilentlyContinue }
+      }
+    }
+    $script:IsRunningStage2 = $true
+    $script:Stage2InlineError = ''
+    $script:Stage2ProgressText = if ($tr) { "Onaylanan işlem uygulanıyor…" } else { "Applying the approved action…" }
+  } catch {
+    if ($promptFile) { Remove-Item -LiteralPath $promptFile -Force -ErrorAction SilentlyContinue }
+    $script:Stage2InlineError = $_.Exception.Message
   }
-
-  $handoffsDir = Join-Path $StateDir "handoffs"
-  if (-not (Test-Path $handoffsDir)) { New-Item -ItemType Directory -Path $handoffsDir -Force | Out-Null }
-  $progressPath = Join-Path $handoffsDir "launch-progress.json"
-  Remove-Item -LiteralPath $progressPath -Force -ErrorAction SilentlyContinue
-
-  $promptFile = ""
-  if ($inputText.Length -gt 0) {
-    $promptFile = Join-Path $handoffsDir "stage2-input-$issNum.txt"
-    Set-Content -LiteralPath $promptFile -Value $inputText -Encoding utf8 -NoNewline
-  }
-
-  $script:Stage2InlineError = ""
-  $script:Stage2ProgressText = if ($modeToRun -eq "publish-pr") {
-    if ((Get-EffectiveLang) -eq "tr") { "[1/5] #$issNum rebase & PR yayını başlatılıyor..." } else { "[1/5] Starting rebase & PR publish for #$issNum..." }
-  } else {
-    if ((Get-EffectiveLang) -eq "tr") { "[1/2] #$issNum oturumuna talimat gönderiliyor..." } else { "[1/2] Sending instruction to #$issNum..." }
-  }
-  $script:IsRunningStage2 = $true
   Update-HudView
-
-  $script:Stage2Job = Start-Job -ScriptBlock {
-    param($RootDirInner, $HandoffScriptInner, $ModeInner, $RepoInner, $IssueNumInner, $PromptFileInner, $IncTranscriptInner)
-    $ErrorActionPreference = "Continue"
-    $env:OPENCLAW_RADAR_WORKSPACE = $RootDirInner
-    $argsList = @($HandoffScriptInner, "--mode", $ModeInner, "--repo", $RepoInner, "--issue", "$IssueNumInner")
-    if ($PromptFileInner) {
-      $argsList += @("--prompt-file", $PromptFileInner)
-    }
-    if ($IncTranscriptInner) {
-      $argsList += @("--include-transcript")
-    }
-    $errFile = Join-Path $RootDirInner "state\handoffs\stage2-stderr-$IssueNumInner.log"
-    $stdoutLines = & node @argsList 2>$errFile
-    $joined = ($stdoutLines | ForEach-Object { "$_" }) -join "`n"
-    if (-not $joined.Trim() -and (Test-Path -LiteralPath $errFile)) {
-      $errRaw = (Get-Content -LiteralPath $errFile -Raw -ErrorAction SilentlyContinue)
-      return (@{ ok = $false; message = $errRaw } | ConvertTo-Json -Compress)
-    }
-    return $joined
-  } -ArgumentList $HudRoot, $HandoffScript, $modeToRun, $repoSlug, $issNum, $promptFile, $incTranscript
 }
 
 # Global Hotkey + System Tray setup (skipped during headless PNG preview)
@@ -2966,6 +2910,18 @@ if (-not $SavePreview) {
 $PollTimer = [System.Windows.Threading.DispatcherTimer]::new()
 $PollTimer.Interval = [TimeSpan]::FromMilliseconds(250)
 $PollTimer.Add_Tick({
+  Update-RoboLocalVerificationJobs
+  Update-GuidancePrRefreshQueue
+  if ($script:GuidanceRestore -and $script:GuidanceRestore.process.HasExited -and $script:GuidanceRestore.output.IsCompleted) {
+    try {
+      $restored=$script:GuidanceRestore.output.Result | ConvertFrom-Json -ErrorAction Stop
+      if ($restored.changed -gt 0) {Update-HudView}
+    } catch {Write-Verbose "Guidance restore: $_"}
+    finally {$script:GuidanceRestore.process.Dispose(); $script:GuidanceRestore=$null}
+  }
+  Update-RoboCardJobs
+  Update-RoboWorkJobs
+  Update-WorkLifecycleJobs
   if ($script:WakeEvent -and $script:WakeEvent.WaitOne(0)) {
     Show-HudWindow
   }
@@ -3023,7 +2979,7 @@ $PollTimer.Add_Tick({
   if ($script:IsLaunchingHandoff) {
     $progPath = Join-Path $StateDir "handoffs\launch-progress.json"
     $progObj = Read-JsonFileSafe $progPath
-    if ($progObj -and $progObj.detail) {
+    if ($progObj -and $progObj.issueNumber -eq $script:LaunchingHandoffCandidate.number -and $progObj.detail) {
       $nextProg = "[$($progObj.step)] $($progObj.detail)"
       if ($nextProg -ne $script:HandoffProgressText) {
         $script:HandoffProgressText = $nextProg
@@ -3041,6 +2997,8 @@ $PollTimer.Add_Tick({
     Remove-Job -Job $script:HandoffJob -Force -ErrorAction SilentlyContinue
     $script:HandoffJob = $null
     $script:IsLaunchingHandoff = $false
+    $finishedCandidate = $script:LaunchingHandoffCandidate
+    $script:LaunchingHandoffCandidate = $null
     $script:HandoffProgressText = ""
     $resObj = $null
     try {
@@ -3052,10 +3010,15 @@ $PollTimer.Add_Tick({
       $script:HandoffInlineError = ""
       Reload-LocalAuxState
       Update-HudView
-      $FooterStatus.Text = ($L.HandoffLaunchedMsg -f $resObj.issueNumber, $resObj.agentLabel, $resObj.handoffId)
+      if ($resObj.awaitingHandoffId) {
+        $FooterStatus.Text = Get-WorkText "#$($resObj.issueNumber) için yerel işçi çalışıyor. Ajan oturum kimliği bekleniyor." "Local worker started for #$($resObj.issueNumber). Waiting for the agent session ID."
+      } else {
+        $FooterStatus.Text = ($L.HandoffLaunchedMsg -f $resObj.issueNumber, $resObj.agentLabel, $resObj.handoffId)
+      }
     } else {
       $msg = if ($resObj -and $resObj.message) { [string]$resObj.message } elseif ($rawOut) { $rawOut } else { $L.FooterFailed }
       $script:HandoffInlineError = $msg
+      $script:PendingHandoffCandidate = $finishedCandidate
       Reload-LocalAuxState
       Update-HudView
       $FooterStatus.Text = ($L.FooterError -f $msg)
@@ -3093,7 +3056,9 @@ $PollTimer.Add_Tick({
       $script:Stage2InlineError = ""
       Reload-LocalAuxState
       Update-HudView
-      if ($resObj.mode -eq "publish-pr") {
+      if ($resObj.mode -eq "update-pr" -or $resObj.updated) {
+        $FooterStatus.Text = Get-WorkText 'Onaylanan commit PR dalına gönderildi.' 'Approved commit pushed to the PR branch.'
+      } elseif ($resObj.mode -eq "publish-pr" -or $resObj.prNumber) {
         $FooterStatus.Text = ($L.Stage2PublishedMsg -f $resObj.issueNumber, $resObj.prNumber)
         if (-not $SavePreview -and -not $script:IsRefreshing) {
           Start-BackgroundSweep
@@ -3186,7 +3151,7 @@ $BriefToggleBorder.Add_MouseLeftButtonUp({
 
 $BtnHandoffTarget.Add_Click({
   Reload-LocalAuxState
-  $agents = if ($script:DetectedAgents -and $script:DetectedAgents.agents) { @($script:DetectedAgents.agents) } else { @() }
+  $agents = @(Get-StandardHandoffAgents)
   if ($agents.Count -eq 0) { return }
   $cm = [System.Windows.Controls.ContextMenu]::new()
   foreach ($ag in $agents) {
@@ -3221,24 +3186,27 @@ $BtnCancelStage2.Add_Click({
 })
 $BtnConfirmStage2.Add_Click({ Start-Stage2Execution })
 $BtnPreviewTranscript.Add_Click({
-  if ($null -eq $script:PendingStage2Session -or -not (Test-Path -LiteralPath $HandoffScript)) { return }
-  $issNum = [int]$script:PendingStage2Session.issueNumber
-  $env:OPENCLAW_RADAR_WORKSPACE = $HudRoot
-  $rawPrev = (& node $HandoffScript --mode preview-transcript --issue "$issNum" 2>$null) -join "`n"
-  $prevObj = $null
+  $script:Stage2TranscriptHash = $null
+  if ($script:IsRunningStage2 -or $script:Stage2Mode -ne 'publish' -or -not $script:Stage2InspectInfo) { return }
+  $ins = $script:Stage2InspectInfo
   try {
-    if ($rawPrev -and $rawPrev.IndexOf("{") -ge 0) {
-      $prevObj = $rawPrev.Substring($rawPrev.IndexOf("{")) | ConvertFrom-Json
+    $env:OPENCLAW_RADAR_WORKSPACE = $HudRoot
+    $argv = @('--mode','preview-transcript','--repo',[string]$ins.repo,'--issue',[string]$ins.issueNumber,
+      '--expected-handoff-id',[string]$ins.handoffId,'--expected-request-id',[string]$ins.requestId,'--expected-local-sha',[string]$ins.headSha)
+    if ($ins.turnId) { $argv += @('--expected-turn-id',[string]$ins.turnId) }
+    $obj = ((& node $HandoffScript @argv 2>$null) -join [Environment]::NewLine) | ConvertFrom-Json
+    if (-not $obj -or -not $obj.ok -or $obj.issueNumber -ne $ins.issueNumber -or $obj.approvalHash -notmatch '^[a-f0-9]{64}$') {
+      throw $(if ($obj.message) { [string]$obj.message } else { (Get-LangTable).FooterFailed })
     }
-  } catch {}
-  if ($prevObj -and $prevObj.ok -and $prevObj.previewPath -and (Test-Path -LiteralPath $prevObj.previewPath)) {
-    $script:Stage2InlineError = ""
-    Update-HudView
-    Start-Process $prevObj.previewPath
-  } else {
-    $script:Stage2InlineError = if ($prevObj -and $prevObj.message) { [string]$prevObj.message } else { (Get-LangTable).FooterFailed }
-    Update-HudView
+    $expected = [IO.Path]::GetFullPath((Join-Path $StateDir ("handoffs/transcripts/" + $obj.approvalHash + ".html")))
+    if ([IO.Path]::GetFullPath($obj.previewPath) -ne $expected -or -not (Test-Path -LiteralPath $expected -PathType Leaf)) { throw (Get-LangTable).FooterFailed }
+    Start-Process -FilePath $expected -ErrorAction Stop
+    $script:Stage2TranscriptHash = $obj.approvalHash
+    $script:Stage2InlineError = ''
+  } catch {
+    $script:Stage2InlineError = $_.Exception.Message
   }
+  Update-HudView
 })
 
 $BtnClose.Add_Click({ Hide-HudToTray })
@@ -3281,8 +3249,24 @@ $TileCand.Add_MouseLeftButtonUp({
   Update-HudView
 })
 
+$Window.Add_SizeChanged({
+  param($sender,$evt)
+  if ($script:NightHome -and $script:NightSelected -and (($evt.PreviousSize.Width -ge 900) -ne ($evt.NewSize.Width -ge 900))) { Update-HudView }
+})
 $Window.Add_KeyDown({
   param($sender, $e)
+  if ($script:NightHome -and !$script:PendingStage2Session -and !$script:PendingHandoffCandidate -and $e.OriginalSource -isnot [Windows.Controls.Primitives.TextBoxBase]) {
+    if ($e.Key -eq 'Escape' -and $script:NightSelected) { $e.Handled=$true; Set-NightSelected $script:NightSelected; return }
+    if ($e.Key -in @('Up','Down') -and $script:NightVisibleKeys.Count) {
+      $i=[array]::IndexOf($script:NightVisibleKeys,$script:NightSelected)
+      $step=if ($e.Key -eq 'Down'){1}else{-1}
+      $i=[math]::Max(0,[math]::Min($script:NightVisibleKeys.Count-1,$i+$step))
+      $e.Handled=$true; Set-NightSelected $script:NightVisibleKeys[$i] $false; return
+    }
+    if ($e.Key -eq 'Enter' -and !$script:NightSelected -and $script:NightVisibleKeys.Count -and $e.OriginalSource -isnot [Windows.Controls.Button]) {
+      $e.Handled=$true; Set-NightSelected $script:NightVisibleKeys[0] $false;return
+    }
+  }
   if ($e.Key -eq [System.Windows.Input.Key]::Escape) {
     if ($null -ne $script:PendingStage2Session) {
       $e.Handled = $true
@@ -3320,6 +3304,11 @@ $Window.Add_Closing({
 })
 
 $Window.Add_ContentRendered({
+  if (!$SavePreview -and !$script:GuidanceRestoreStarted) {
+    $script:GuidanceRestoreStarted=$true
+    try {$script:GuidanceRestore=New-RoboCommandProcess 'restore-robo-guidance.mjs' $null 'restore' @() ''}
+    catch {Write-Verbose "Guidance restore: $_"}
+  }
   if ($SavePreview) {
     $Window.UpdateLayout()
     $dpi = [System.Windows.Media.VisualTreeHelper]::GetDpi($Window)

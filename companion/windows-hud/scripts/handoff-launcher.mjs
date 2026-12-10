@@ -1,13 +1,22 @@
 #!/usr/bin/env node
 
 import { execFile, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
+import { windowsCodexTarget } from "./windows-codex.mjs";
+import { assertWorkWritable } from "./work-identity.mjs";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
+import { acquireIssueLock as acquireIssueLaunchLock, atomicRecord, mergeSession, dismissSession, listSessions, readRecord, findSession, roboWorkFile, launchRequestTime } from "./handoff-store.mjs";
+import { checkedFollowup } from "./local-followups.mjs";
+import { publication, checkedWorktree, repairBindings } from "./publication.mjs";
+import { registerLocalArtifacts } from "./work-artifacts.mjs";
+import { isBotLogin, isClaimComment } from "./claim-signals.mjs";
+import { publicationAdvice, readOperatorLanguage, responseLanguageRule } from "./operator-language.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -34,7 +43,7 @@ function resolveWatchEngineScript() {
   );
 }
 
-function resolveClawhandoffEntry(config) {
+export function resolveClawhandoffEntry(config) {
   const candidates = [
     config?.handoff?.clawhandoffPath
       ? path.join(path.resolve(config.handoff.clawhandoffPath), "dist", "index.js")
@@ -52,7 +61,7 @@ function resolveClawhandoffEntry(config) {
   return null;
 }
 
-function resolveDefaultBridgeJsonPath(config) {
+export function resolveDefaultBridgeJsonPath(config) {
   const candidates = [
     config?.handoff?.bridgeConfigPath ? path.resolve(config.handoff.bridgeConfigPath) : "",
     process.env.CLAWHANDOFF_CONFIG_PATH ? path.resolve(process.env.CLAWHANDOFF_CONFIG_PATH) : "",
@@ -93,6 +102,7 @@ function parseArgs(argv) {
     bodyFile: "",
     includeTranscript: false,
     noClaim: false,
+    overrideClaimCheck: false,
     dryRun: false,
     json: false,
   };
@@ -105,19 +115,28 @@ function parseArgs(argv) {
     } else if (arg === "--repo" && argv[i + 1]) {
       opts.repo = argv[++i].trim();
     } else if (arg === "--issue" && argv[i + 1]) {
-      opts.issue = Number.parseInt(argv[++i], 10) || 0;
+      opts.issue = Number(argv[++i]);
     } else if (arg === "--agent-id" && argv[i + 1]) {
       opts.agentId = argv[++i].trim();
+    } else if (arg === "--requested-at" && argv[i + 1]) {
+      opts.requestedAt = argv[++i];
     } else if (arg === "--claim-comment-file" && argv[i + 1]) {
       opts.claimCommentFile = path.resolve(argv[++i]);
     } else if (arg === "--prompt-file" && argv[i + 1]) {
       opts.promptFile = path.resolve(argv[++i]);
+    } else if (["--followup-id","--expected-local-sha","--expected-remote-sha","--expected-pr","--expected-handoff-id","--expected-request-id","--expected-turn-id"].includes(arg) && argv[i+1]) {
+      const key = arg.slice(2).replace(/-([a-z])/g, (_,letter)=>letter.toUpperCase());
+      opts[key] = argv[++i].trim();
     } else if (arg === "--pr-title" && argv[i + 1]) {
       opts.prTitle = argv[++i].trim();
     } else if (arg === "--body-file" && argv[i + 1]) {
       opts.bodyFile = path.resolve(argv[++i]);
+    } else if (arg === "--transcript-hash" && argv[i+1]) {
+      opts.transcriptHash = argv[++i];
     } else if (arg === "--include-transcript") {
       opts.includeTranscript = true;
+    } else if (arg === "--override-claim-check") {
+      opts.overrideClaimCheck = true;
     } else if (arg === "--no-claim") {
       opts.noClaim = true;
     } else if (arg === "--dry-run") {
@@ -126,12 +145,13 @@ function parseArgs(argv) {
       opts.json = true;
     }
   }
+  if (!Number.isSafeInteger(opts.issue) || opts.issue < 0) throw new Error("Invalid issue number");
   return opts;
 }
 
 async function readJsonOrDefault(filePath, fallback) {
   try {
-    return JSON.parse(await fs.readFile(filePath, "utf8"));
+    return JSON.parse((await fs.readFile(filePath, "utf8")).replace(/^\uFEFF/,""));
   } catch {
     return fallback;
   }
@@ -169,7 +189,7 @@ async function checkWindowsCommand(cmd) {
   }
 }
 
-async function toWslPath(winPath) {
+export async function toWslPath(winPath) {
   const normalized = path.resolve(winPath).replace(/\\/g, "/");
   const driveMatch = /^([A-Za-z]):\/(.*)$/.exec(normalized);
   if (driveMatch) {
@@ -185,32 +205,26 @@ async function toWslPath(winPath) {
 /**
  * Run gh on Windows, falling back automatically to WSL gh if Windows DNS/TLS fails to reach api.github.com.
  */
-async function runGhResilient(args, timeoutMs = 25_000) {
-  try {
-    return await execFileAsync("gh", args, {
-      timeout: timeoutMs,
-      maxBuffer: 12 * 1024 * 1024,
-      windowsHide: true,
-    });
-  } catch (winErr) {
-    if (process.platform !== "win32") throw winErr;
-    const wslArgs = [];
-    for (let i = 0; i < args.length; i += 1) {
-      if (args[i] === "--body-file" && args[i + 1]) {
-        wslArgs.push("--body-file", await toWslPath(args[++i]));
-      } else {
-        wslArgs.push(args[i]);
-      }
-    }
-    return await execFileAsync("wsl.exe", ["-e", "gh", ...wslArgs], {
-      timeout: timeoutMs,
-      maxBuffer: 12 * 1024 * 1024,
-      windowsHide: true,
-    });
+let ghOnWsl = false;
+async function runGhOnce(args, timeoutMs=25_000, useWsl=ghOnWsl) {
+  const opts={timeout:timeoutMs, maxBuffer:12*1024*1024, windowsHide:true};
+  if (!useWsl) return execFileAsync("gh",args,opts);
+  const converted=[...args];
+  const i=converted.indexOf("--body-file");
+  if (i>=0) converted[i+1]=await toWslPath(converted[i+1]);
+  return execFileAsync("wsl.exe",["-e","gh",...converted],opts);
+}
+async function runGhResilient(args, timeoutMs=25_000) {
+  try { return await runGhOnce(args,timeoutMs); }
+  catch (e) {
+    if (ghOnWsl || process.platform!=="win32") throw e;
+    const result=await runGhOnce(args,timeoutMs,true);
+    ghOnWsl=true;
+    return result;
   }
 }
 
-async function detectAgents(config) {
+export async function detectAgents(config, { persist = true } = {}) {
   const clawhandoffEntry = resolveClawhandoffEntry(config);
   const agents = [];
 
@@ -221,7 +235,6 @@ async function detectAgents(config) {
       const probeScript = [
         "echo CODEX_BIN=$(command -v codex 2>/dev/null || true)",
         "echo CODEX_AUTH=$(codex login status 2>&1 | tr '\\n' ' ' || true)",
-        'echo CODEX_REFRESH=$(node -e "try{const j=JSON.parse(require(\\"fs\\").readFileSync(process.env.HOME+\\"/.codex/auth.json\\",\\"utf8\\"));process.stdout.write(String(j.last_refresh||\\"\\"));}catch{}" 2>/dev/null || true)',
         "echo OPENCLAW_BIN=$(command -v openclaw 2>/dev/null || true)",
         'echo OPENCLAW_AGENTS=$(for d in "$HOME"/.ocm/envs/daily/.openclaw "$HOME"/.ocm/envs/*/.openclaw "$HOME"/.openclaw; do if [ -f "$d/openclaw.json" ]; then export OPENCLAW_STATE_DIR="$d"; break; fi; done; openclaw agents list --json 2>/dev/null | tr -d "\\r\\n" || true)',
         "echo GEMINI_BIN=$(command -v gemini 2>/dev/null || true)",
@@ -287,15 +300,7 @@ async function detectAgents(config) {
       }
 
       if (kv.CODEX_BIN) {
-        const hasLoginText = /logged in/i.test(kv.CODEX_AUTH || "");
-        let refreshFresh = true;
-        if (kv.CODEX_REFRESH) {
-          const ageDays = (Date.now() - Date.parse(kv.CODEX_REFRESH)) / (1000 * 60 * 60 * 24);
-          if (Number.isFinite(ageDays) && ageDays > 18) {
-            refreshFresh = false;
-          }
-        }
-        const codexReady = hasLoginText && refreshFresh;
+        const codexReady = /^Logged in using\b/i.test((kv.CODEX_AUTH || "").trim());
         agents.push({
           id: "wsl-codex",
           label: codexReady
@@ -361,6 +366,9 @@ async function detectAgents(config) {
     }
   }
 
+  const windowsCodex = await windowsCodexTarget();
+  if (windowsCodex) agents.push(windowsCodex);
+
   // 2) Windows native OpenClaw
   const winOpenClaw =
     process.platform === "win32" ? await checkWindowsCommand("openclaw") : null;
@@ -400,6 +408,7 @@ async function detectAgents(config) {
           runtime: "win32",
           transport,
           ready: true,
+          isRoboBrowser: transport === "browser" && String(targetVal.agentId).toLowerCase() === "roboclaw",
           supportsWorktree,
           fromBridgeConfigPath: bridgeJsonPath,
           bridgeTargetKey: targetKey,
@@ -430,11 +439,11 @@ async function detectAgents(config) {
     clawhandoffAvailable: Boolean(clawhandoffEntry),
     agents,
   };
-  await writeJsonAtomic(path.join(HUD_ROOT, "state", "detected-agents.json"), payload);
+  if (persist) await writeJsonAtomic(path.join(HUD_ROOT, "state", "detected-agents.json"), payload);
   return payload;
 }
 
-async function verifyIssueStillUnclaimed(repo, issueNumber, viewerHandle) {
+export async function verifyIssueStillUnclaimed(repo, issueNumber, viewerHandle, { overrideClaimCheck = false } = {}) {
   const { stdout: issueJson } = await runGhResilient([
     "issue",
     "view",
@@ -442,7 +451,7 @@ async function verifyIssueStillUnclaimed(repo, issueNumber, viewerHandle) {
     "--repo",
     repo,
     "--json",
-    "number,title,url,state,labels,body,comments",
+    "number,title,url,state,labels,body,comments,assignees",
   ]);
   const issue = JSON.parse(issueJson);
   if (String(issue?.state ?? "").toUpperCase() !== "OPEN") {
@@ -459,16 +468,23 @@ async function verifyIssueStillUnclaimed(repo, issueNumber, viewerHandle) {
   }
   const viewer = normalizeHandle(viewerHandle);
   let alreadyClaimedByViewer = false;
+  const foreignAssignee = (Array.isArray(issue.assignees) ? issue.assignees : [])
+    .map((a) => a?.login)
+    .find((login) => login && normalizeHandle(login) !== viewer);
+  if (foreignAssignee && !overrideClaimCheck) {
+    return { ok: false, reason: `Issue #${issueNumber} @${foreignAssignee} kişisine atanmış.` };
+  }
   for (const c of Array.isArray(issue.comments) ? issue.comments : []) {
     const author = normalizeHandle(c?.author?.login);
     if (author === viewer && viewer) {
       alreadyClaimedByViewer = true;
       continue;
     }
-    if (author && author !== "clawsweeper" && author !== "clawsweeper[bot]") {
+    // Evidence, reproductions and questions do not block; only an explicit claim does.
+    if (!overrideClaimCheck && !isBotLogin(c?.author?.login) && isClaimComment(c?.body)) {
       return {
         ok: false,
-        reason: `Issue #${issueNumber} üzerine @${c?.author?.login} yorum yazmış — çakışmayı önlemek için durduruldu.`,
+        reason: `Issue #${issueNumber} üzerinde @${c?.author?.login} işi üstlendiğini yazmış — çakışmayı önlemek için durduruldu (yanlışsa --override-claim-check).`,
       };
     }
   }
@@ -506,37 +522,70 @@ async function canWindowsReachGitHub() {
   }
 }
 
-async function resolveBaseShaAndPrepareWorktree(repo, localRepoPath, issueNumber, needsWorktree) {
-  // Fast-path: if isolated worktree already exists for this issue, reuse its checked-out HEAD immediately!
-  if (needsWorktree && localRepoPath && existsSync(localRepoPath)) {
-    const existingWt = path.join(HUD_ROOT, "state", "worktrees", `issue-${issueNumber}`);
-    const dotGitFile = path.join(existingWt, ".git");
-    if (existsSync(dotGitFile)) {
-      try {
-        const dotGitText = (await fs.readFile(dotGitFile, "utf8")).trim();
-        const m = /^gitdir:\s*(.+)$/i.exec(dotGitText);
-        if (m) {
-          let rawGitDir = m[1].trim();
-          const mntMatch = /^\/mnt\/([a-z])\/(.*)$/i.exec(rawGitDir);
-          if (process.platform === "win32" && mntMatch) {
-            rawGitDir = `${mntMatch[1].toUpperCase()}:/${mntMatch[2]}`;
-          }
-          const wtGitDir = path.resolve(existingWt, rawGitDir);
-          const headText = (await fs.readFile(path.join(wtGitDir, "HEAD"), "utf8")).trim().toLowerCase();
-          if (/^[0-9a-f]{40}$/.test(headText)) {
-            return { pinnedBaseCommitSha: headText, winWorktreePath: existingWt };
-          }
-        }
-        const { stdout } = await execFileAsync(
-          "git",
-          ["--no-lazy-fetch", "-C", existingWt, "rev-parse", "HEAD"],
-          { timeout: 25_000, windowsHide: true },
-        );
-        const wtSha = stdout.trim().toLowerCase();
-        if (/^[0-9a-f]{40}$/.test(wtSha)) {
-          return { pinnedBaseCommitSha: wtSha, winWorktreePath: existingWt };
-        }
-      } catch {}
+function winDriveToWslPath(winPath) {
+  const normalized = String(winPath ?? "").replaceAll("\\", "/");
+  const match = /^([A-Za-z]):\/(.*)$/.exec(normalized);
+  return match ? `/mnt/${match[1].toLowerCase()}/${match[2]}` : normalized;
+}
+
+function nativeWinPath(filePath) {
+  return process.platform === "win32"
+    ? String(filePath ?? "").replace(/^\/mnt\/([a-z])\//i, (_, d) => `${d.toUpperCase()}:/`)
+    : String(filePath ?? "");
+}
+
+async function atomicWriteText(filePath, content) {
+  const temp = `${filePath}.tmp-${randomUUID()}`;
+  try {
+    await fs.writeFile(temp, content, "utf8");
+    await fs.rename(temp, filePath);
+  } catch (err) {
+    await fs.rm(temp, { force: true }).catch(() => {});
+    throw err;
+  }
+}
+
+/**
+ * Rewrite a Windows-created linked worktree's `.git` pointer and matching
+ * `<repo>/.git/worktrees/<name>/gitdir` backlink to `/mnt/<drive>/...` paths so
+ * Linux `git` inside WSL (agent turns, clawhandoff GitVerifier, and WSL-routed
+ * worktree maintenance) and Windows `checkedWorktree` both resolve it cleanly.
+ */
+export async function alignWorktreeLinksForWsl(winWorktreePath, localRepoPath = "") {
+  const dotGitPath = path.join(winWorktreePath, ".git");
+  const rawDot = (await fs.readFile(dotGitPath, "utf8")).trim();
+  const match = /^gitdir:\s*(.+)$/i.exec(rawDot);
+  if (!match) {
+    throw new Error(`Worktree ${winWorktreePath} does not have a gitdir link file.`);
+  }
+  const resolvedWt = await fs.realpath(winWorktreePath);
+  const resolvedDot = path.join(resolvedWt, ".git");
+  const metaDir = await fs.realpath(path.resolve(resolvedWt, nativeWinPath(match[1])));
+  if (localRepoPath) {
+    const worktreesDir = await fs.realpath(path.join(localRepoPath, ".git", "worktrees"));
+    const norm = (p) => (process.platform === "win32" ? path.resolve(p).toLowerCase() : path.resolve(p));
+    if (norm(path.dirname(metaDir)) !== norm(worktreesDir)) {
+      throw new Error(`Worktree metadata ${metaDir} is outside ${worktreesDir}.`);
+    }
+  }
+  const wslMetaDir = winDriveToWslPath(metaDir);
+  const wslDotGitPath = winDriveToWslPath(resolvedDot);
+  // Windows Git marks linked worktree `.git` files Hidden, which causes direct
+  // O_TRUNC writes to fail with EPERM; atomic temp-file + rename succeeds.
+  await atomicWriteText(resolvedDot, `gitdir: ${wslMetaDir}\n`);
+  const metaGitdirFile = path.join(metaDir, "gitdir");
+  if (existsSync(metaGitdirFile)) {
+    await atomicWriteText(metaGitdirFile, `${wslDotGitPath}\n`);
+  }
+  return { dotGitPath: resolvedDot, metaDir, wslMetaDir, wslDotGitPath };
+}
+
+async function resolveBaseShaAndPrepareWorktree(repo, localRepoPath, issueNumber, needsWorktree, runtime = "") {
+  // An existing checkout belongs to a recorded session, never implicitly adopt it.
+  if (needsWorktree && localRepoPath) {
+    const previous=path.join(HUD_ROOT,"state","worktrees","issue-"+issueNumber);
+    if (await fs.lstat(previous).catch(e=>{ if(e.code==="ENOENT") return null; throw e; })) {
+      throw new Error("Bu issue için çalışma dizini zaten var. Kayıtlı oturumu doğrulayın.");
     }
   }
 
@@ -609,16 +658,14 @@ async function resolveBaseShaAndPrepareWorktree(repo, localRepoPath, issueNumber
       await fs.mkdir(worktreesDir, { recursive: true });
       winWorktreePath = path.join(worktreesDir, `issue-${issueNumber}`);
       if (!existsSync(path.join(winWorktreePath, ".git"))) {
-        await fs.rm(winWorktreePath, { recursive: true, force: true }).catch(() => {});
-        await execFileAsync("git", ["-C", localRepoPath, "worktree", "prune"], {
-          timeout: 15_000,
-          windowsHide: true,
-        }).catch(() => {});
         await execFileAsync(
           "git",
           ["-C", localRepoPath, "worktree", "add", "--detach", winWorktreePath, verifiedSha],
           { timeout: 600_000, windowsHide: true },
         );
+      }
+      if (process.platform === "win32" && runtime === "wsl") {
+        await alignWorktreeLinksForWsl(winWorktreePath, localRepoPath);
       }
     }
     return { pinnedBaseCommitSha: verifiedSha, winWorktreePath };
@@ -639,13 +686,14 @@ async function resolveBaseShaAndPrepareWorktree(repo, localRepoPath, issueNumber
   return { pinnedBaseCommitSha: remoteHeadSha, winWorktreePath: null };
 }
 
-function buildHandoffArtifacts({
+export function buildHandoffArtifacts({
   repo,
   issue,
   labels,
   extractedPaths,
   pinnedBaseCommitSha,
   runtimeWorktreePath,
+  operatorLanguage="en",
 }) {
   const safeTitle = sanitizeText(issue.title, 110);
   const requestId = `radar-issue-${issue.number}-${Date.now()}`;
@@ -705,6 +753,7 @@ function buildHandoffArtifacts({
       allowManagedPublishStage: false,
     },
     advisoryInstructions: [
+      publicationAdvice(operatorLanguage),
       {
         instruction:
           "Read root AGENTS.md and any scoped AGENTS.md owning touched directories before editing code.",
@@ -748,44 +797,6 @@ function buildHandoffArtifacts({
   return { envelope, markdown };
 }
 
-function isProcessAlive(pid) {
-  const num = Number(pid);
-  if (!Number.isInteger(num) || num <= 0) return false;
-  try {
-    process.kill(num, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function acquireIssueLaunchLock(handoffsDir, issueNumber) {
-  await fs.mkdir(handoffsDir, { recursive: true });
-  const lockPath = path.join(handoffsDir, `launch-lock-issue-${issueNumber}.json`);
-  const existing = await readJsonOrDefault(lockPath, null);
-  if (existing?.pid && existing.pid !== process.pid) {
-    const ageMs = Date.now() - (Date.parse(existing.startedAt || "") || 0);
-    if (ageMs >= 0 && ageMs < 12 * 60 * 1000 && isProcessAlive(existing.pid)) {
-      return { acquired: false, lockPath, existing };
-    }
-  }
-  await writeJsonAtomic(lockPath, {
-    pid: process.pid,
-    issueNumber,
-    startedAt: new Date().toISOString(),
-  });
-  return {
-    acquired: true,
-    lockPath,
-    release: async () => {
-      const cur = await readJsonOrDefault(lockPath, null);
-      if (!cur || cur.pid === process.pid) {
-        await fs.unlink(lockPath).catch(() => {});
-      }
-    },
-  };
-}
-
 async function spawnWorkerProcess({
   runtime,
   jobFile,
@@ -795,82 +806,37 @@ async function spawnWorkerProcess({
   continueHandoffId = "",
   continueMessageFile = "",
 }) {
-  if (runtime === "wsl") {
-    const wslWorker = await toWslPath(WORKER_SCRIPT);
-    const wslJob = await toWslPath(jobFile);
-    const wslLog = await toWslPath(workerLogFile);
-    const wslMsg = continueMessageFile ? await toWslPath(continueMessageFile) : "";
-    const extraParts = [];
-    if (attachHandoffId) extraParts.push(`--attach-handoff-id "${attachHandoffId}"`);
-    if (continueHandoffId) extraParts.push(`--continue-handoff-id "${continueHandoffId}"`);
-    if (wslMsg) extraParts.push(`--continue-message-file "${wslMsg}"`);
-    const extraArg = extraParts.length ? ` ${extraParts.join(" ")}` : "";
-    const unitName = `clawhandoff-issue-${issueNumber}-${Date.now()}`;
-    const innerCmd = [
-      'export PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:$PATH";',
-      'for d in "$HOME"/.ocm/envs/daily/.openclaw "$HOME"/.ocm/envs/*/.openclaw "$HOME"/.openclaw; do',
-      '  if [ -d "$d" ] && [ -f "$d/openclaw.json" ]; then export OPENCLAW_STATE_DIR="$d"; break; fi;',
-      "done;",
-      `exec node "${wslWorker}" --job-file "${wslJob}"${extraArg} >>"${wslLog}" 2>&1`,
-    ].join(" ");
-    await execFileAsync(
-      "wsl.exe",
-      [
-        "-e",
-        "bash",
-        "-lc",
-        `systemd-run --user --collect --unit="${unitName}" bash -lc '${innerCmd.replace(/'/g, "'\\''")}'`,
-      ],
-      { timeout: 10_000, windowsHide: true },
-    ).catch(() => {
-      const child = spawn("wsl.exe", ["-e", "bash", "-lc", innerCmd], {
-        detached: true,
-        stdio: "ignore",
-        windowsHide: true,
-      });
-      child.unref();
-    });
-    return;
-  }
-
-  const extraArgArr = [];
-  if (attachHandoffId) extraArgArr.push("--attach-handoff-id", attachHandoffId);
-  if (continueHandoffId) extraArgArr.push("--continue-handoff-id", continueHandoffId);
-  if (continueMessageFile) extraArgArr.push("--continue-message-file", continueMessageFile);
-  const extraCmdStr = extraArgArr.map((x) => `"${x}"`).join(" ");
-  if (process.platform === "win32") {
-    const cmdLine = `"${process.execPath}" "${WORKER_SCRIPT}" --job-file "${jobFile}"${extraCmdStr ? ` ${extraCmdStr}` : ""}`;
-    await execFileAsync(
-      "pwsh",
-      [
-        "-NoProfile",
-        "-Command",
-        `$si = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ ShowWindow = [uint16]0 }; Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = '${cmdLine.replace(/'/g, "''")}'; ProcessStartupInformation = $si } | Out-Null`,
-      ],
-      { timeout: 10_000, windowsHide: true },
-    ).catch(async () => {
-      const logFd = await fs.open(workerLogFile, "a");
-      const child = spawn(process.execPath, [WORKER_SCRIPT, "--job-file", jobFile, ...extraArgArr], {
-        detached: true,
-        stdio: ["ignore", logFd.fd, logFd.fd],
-        windowsHide: true,
-      });
-      child.unref();
-      await logFd.close().catch(() => {});
-    });
+  const extra=[];
+  if (attachHandoffId) extra.push("--attach-handoff-id",attachHandoffId);
+  if (continueHandoffId) extra.push("--continue-handoff-id",continueHandoffId);
+  let file=process.execPath, args;
+  if(runtime==="wsl") {
+    if(continueMessageFile) extra.push("--continue-message-file",await toWslPath(continueMessageFile));
+    const worker=await toWslPath(WORKER_SCRIPT), job=await toWslPath(jobFile);
+    const setup='export PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:$PATH"; for d in "$HOME"/.ocm/envs/daily/.openclaw "$HOME"/.ocm/envs/*/.openclaw "$HOME"/.openclaw; do if [ -f "$d/openclaw.json" ]; then export OPENCLAW_STATE_DIR="$d"; break; fi; done; exec node "$@"';
+    file="wsl.exe";
+    args=["-e","bash","-lc",setup,"radar-worker",worker,"--job-file",job,...extra];
   } else {
-    const logFd = await fs.open(workerLogFile, "a");
-    const child = spawn(process.execPath, [WORKER_SCRIPT, "--job-file", jobFile, ...extraArgArr], {
-      detached: true,
-      stdio: ["ignore", logFd.fd, logFd.fd],
-      windowsHide: true,
-    });
-    child.unref();
-    await logFd.close().catch(() => {});
+    if(continueMessageFile) extra.push("--continue-message-file",continueMessageFile);
+    args=[WORKER_SCRIPT,"--job-file",jobFile,...extra];
   }
+  const log=await fs.open(workerLogFile,"a");
+  try {
+    const child=spawn(file,args,{detached:true,stdio:["ignore",log.fd,log.fd],windowsHide:true});
+    await new Promise((resolve,reject)=>{ child.once("spawn",resolve); child.once("error",reject); });
+    child.unref();
+    return child;
+  } finally { await log.close(); }
+}
+
+export function workerAcknowledgedLaunch(status, requestId, child) {
+  return status?.requestId === requestId && status.phase === "running" &&
+    Number.isSafeInteger(status.workerPid) && status.workerPid > 0 &&
+    child.exitCode === null && child.signalCode === null;
 }
 
 async function launchHandoffFlow(opts, config) {
+  const requestedAt = launchRequestTime(opts.requestedAt);
   const clawhandoffEntry = resolveClawhandoffEntry(config);
   if (!clawhandoffEntry) {
     return {
@@ -909,32 +875,23 @@ async function launchHandoffFlow(opts, config) {
 
   try {
     if (!opts.dryRun) {
-      const existingSession = await readJsonOrDefault(statusFile, null);
-      const startedAgeMs =
-        Date.now() - (Date.parse(existingSession?.startedAt || "") || 0);
-      const updatedAgeMs =
-        Date.now() - (Date.parse(existingSession?.updatedAt || "") || 0);
-      if (
-        existingSession?.phase === "running" &&
-        existingSession?.handoffId &&
-        startedAgeMs >= 0 &&
-        startedAgeMs < 3 * 60 * 60 * 1000
-      ) {
-        if (updatedAgeMs > 60_000 && existsSync(jobFile)) {
-          const runtimeGuess = String(existingSession.targetId || "").startsWith("wsl-")
-            ? "wsl"
-            : process.platform;
-          await spawnWorkerProcess({
-            runtime: runtimeGuess,
-            jobFile,
-            workerLogFile,
-            issueNumber: opts.issue,
-            attachHandoffId: existingSession.handoffId,
-          }).catch(() => {});
+      await assertWorkWritable(HUD_ROOT, repo, opts.issue, "local");
+      if (await readRecord(roboWorkFile(HUD_ROOT, repo, opts.issue))) {
+        return {ok:false,code:"SESSION_EXISTS",message:"Bu issue için kayıtlı Robo çalışmasını karttan açın."};
+      }
+      const existingSession = await findSession(handoffsDir,opts.issue);
+      if (existingSession) {
+        if (existingSession.repo?.toLowerCase()!==repo.toLowerCase() || Number(existingSession.issueNumber)!==opts.issue) {
+          return {ok:false,code:"SESSION_OWNED",message:"Bu issue numarası başka bir kayıtla ilişkili."};
         }
+        if (existingSession.phase!=="running") return {
+          ok:false,code:"SESSION_EXISTS",message:"Kayıtlı oturumu devam ettirin veya yeni devri açıkça onaylayın.",
+          handoffId:existingSession.handoffId,prNumber:existingSession.prNumber
+        };
         return {
           ok: true,
           alreadyRunning: true,
+          awaitingHandoffId: !existingSession.handoffId,
           issueNumber: opts.issue,
           repo,
           agentLabel: existingSession.targetLabel || "OpenClaw",
@@ -950,20 +907,23 @@ async function launchHandoffFlow(opts, config) {
   await reportProgress(opts.issue, "1/4", `#${opts.issue} yarış ve temsilci durumu kontrol ediliyor...`);
 
   const detected = await detectAgents(config);
+  const standardAgents = detected.agents.filter(agent => !agent.isRoboBrowser);
   let chosenAgent =
-    detected.agents.find((a) => a.id === opts.agentId) ??
-    detected.agents.find((a) => a.ready) ??
-    detected.agents[0];
+    opts.agentId ? detected.agents.find((a) => a.id === opts.agentId) :
+      standardAgents.find((a) => a.ready) ?? standardAgents[0];
 
   if (!chosenAgent) {
     return {
       ok: false,
       code: "NO_AGENT",
-      message: "Sistemde kullanılabilir bir kodlama temsilcisi algılanamadı.",
+      message: opts.agentId ? "Seçilen hedef artık mevcut değil. Hedef listesini yenileyin." : "Sistemde kullanılabilir bir kodlama temsilcisi algılanamadı.",
     };
   }
+  if (chosenAgent.isRoboBrowser) return {
+    ok:false, code:"USE_ROBO_WORK", message:"Bu hedef için issue kartındaki Robo ile çalış düğmesini kullanın."
+  };
   if (!chosenAgent.ready) {
-    const fallbackReady = detected.agents.find((a) => a.ready);
+    const fallbackReady = standardAgents.find((a) => a.ready);
     if (!opts.agentId && fallbackReady) {
       chosenAgent = fallbackReady;
     } else if (!chosenAgent.ready) {
@@ -975,8 +935,21 @@ async function launchHandoffFlow(opts, config) {
     }
   }
 
+  // Freeze the configured destination before any public claim or worktree mutation.
+  let selectedBridgeTarget, selectedDataDir;
+  if (chosenAgent.fromBridgeConfigPath) {
+    const bridge = await readJsonOrDefault(chosenAgent.fromBridgeConfigPath, {});
+    selectedBridgeTarget = bridge.targets?.[chosenAgent.bridgeTargetKey];
+    selectedDataDir = bridge.dataDir || path.join(os.homedir(), ".clawhandoff");
+    if (!selectedBridgeTarget || (selectedBridgeTarget.transport || "gateway") !== chosenAgent.transport)
+      return {ok:false,code:"AGENT_NOT_READY",message:"Seçilen hedef değişti. Hedef listesini yenileyin."};
+    if (selectedBridgeTarget.transport === "browser" && String(selectedBridgeTarget.agentId).toLowerCase() === "roboclaw")
+      return {ok:false,code:"USE_ROBO_WORK",message:"Bu hedef için issue kartındaki Robo ile çalış düğmesini kullanın."};
+  }
   // 1) Pre-claim race-condition guard
-  const raceCheck = await verifyIssueStillUnclaimed(repo, opts.issue, config.viewerHandle);
+  const raceCheck = await verifyIssueStillUnclaimed(repo, opts.issue, config.viewerHandle, {
+    overrideClaimCheck: opts.overrideClaimCheck,
+  });
   if (!raceCheck.ok) {
     return {
       ok: false,
@@ -1017,7 +990,7 @@ async function launchHandoffFlow(opts, config) {
     const bodyText = (await fs.readFile(opts.claimCommentFile, "utf8")).trim();
     if (bodyText.length > 0) {
       await reportProgress(opts.issue, "2/4", `#${opts.issue} için GitHub sahiplik yorumu gönderiliyor...`);
-      const { stdout: commentOut } = await runGhResilient([
+      const { stdout: commentOut } = await runGhOnce([
         "issue",
         "comment",
         String(opts.issue),
@@ -1044,6 +1017,7 @@ async function launchHandoffFlow(opts, config) {
     winLocalRepoPath,
     opts.issue,
     Boolean(chosenAgent.supportsWorktree && winLocalRepoPath),
+    chosenAgent.runtime,
   );
 
   const effectiveWinCwd = winWorktreePath || winLocalRepoPath;
@@ -1052,6 +1026,7 @@ async function launchHandoffFlow(opts, config) {
       ? await toWslPath(effectiveWinCwd)
       : effectiveWinCwd;
 
+  const operatorLanguage = await readOperatorLanguage(HUD_ROOT);
   const { envelope, markdown } = buildHandoffArtifacts({
     repo,
     issue: raceCheck.issue,
@@ -1059,12 +1034,14 @@ async function launchHandoffFlow(opts, config) {
     extractedPaths,
     pinnedBaseCommitSha,
     runtimeWorktreePath: runtimeCwd,
+    operatorLanguage,
   });
 
     const envelopePath = path.join(handoffsDir, `issue-${opts.issue}-envelope.json`);
     const markdownPath = path.join(handoffsDir, `issue-${opts.issue}-handoff.md`);
     const indexFile = path.join(handoffsDir, `active-sessions.json`);
 
+    await registerLocalArtifacts(HUD_ROOT,{repo,issueNumber:opts.issue,requestId:envelope.requestId});
     await writeJsonAtomic(envelopePath, envelope);
     await fs.writeFile(markdownPath, markdown, "utf8");
 
@@ -1078,13 +1055,12 @@ async function launchHandoffFlow(opts, config) {
     let bridgeConfig;
     let targetId;
     if (chosenAgent.fromBridgeConfigPath) {
-      const rawBridge = await readJsonOrDefault(chosenAgent.fromBridgeConfigPath, {});
       targetId = chosenAgent.bridgeTargetKey;
       bridgeConfig = {
-        dataDir: rawBridge.dataDir || path.join(os.homedir(), ".clawhandoff"),
+        dataDir: selectedDataDir,
         defaultPublisherOwner: "remote_gated",
         targets: {
-          [targetId]: rawBridge.targets[targetId],
+          [targetId]: selectedBridgeTarget,
         },
       };
     } else {
@@ -1129,7 +1105,7 @@ async function launchHandoffFlow(opts, config) {
     const workerIndexFile =
       chosenAgent.runtime === "wsl" ? await toWslPath(indexFile) : indexFile;
 
-    await fs.unlink(statusFile).catch(() => {});
+
     await writeJsonAtomic(jobFile, {
       clawhandoffEntry: workerClawEntry,
       bridgeConfig,
@@ -1137,6 +1113,7 @@ async function launchHandoffFlow(opts, config) {
       targetLabel: chosenAgent.label,
       issueNumber: opts.issue,
       repo,
+      requestedAt,
       envelope,
       // Worktree is already created on native NTFS; pass displayWorktreePath without re-running git worktree add inside WSL
       worktreeName: undefined,
@@ -1145,7 +1122,10 @@ async function launchHandoffFlow(opts, config) {
       indexFile: workerIndexFile,
     });
 
-    await spawnWorkerProcess({
+    await mergeSession(handoffsDir,opts.issue,{repo,phase:"starting",requestId:envelope.requestId,
+      targetId,targetLabel:chosenAgent.label,worktreePath:winWorktreePath,requestedAt,startedAt:new Date().toISOString(),
+      updatedAt:new Date().toISOString()},{newSession:true});
+    const worker = await spawnWorkerProcess({
       runtime: chosenAgent.runtime,
       jobFile,
       workerLogFile,
@@ -1157,7 +1137,7 @@ async function launchHandoffFlow(opts, config) {
     while (Date.now() < waitDeadline) {
       await delay(500);
       latestStatus = await readJsonOrDefault(statusFile, null);
-      if (!latestStatus) continue;
+      if (!latestStatus || latestStatus.requestId!==envelope.requestId) continue;
       if (latestStatus.phase === "failed") {
         return {
           ok: false,
@@ -1186,7 +1166,7 @@ async function launchHandoffFlow(opts, config) {
         "--mark-claimed",
         String(opts.issue),
         "--handoff-id",
-        latestStatus?.handoffId ?? "pending",
+        (latestStatus?.requestId === envelope.requestId && latestStatus.handoffId) || "pending",
         "--worktree-path",
         winWorktreePath ?? "",
       ],
@@ -1198,7 +1178,13 @@ async function launchHandoffFlow(opts, config) {
       },
     ).catch(() => {});
 
-    if (!latestStatus || !latestStatus.handoffId) {
+    latestStatus = await readJsonOrDefault(statusFile, null);
+    if (latestStatus?.requestId !== envelope.requestId) latestStatus = null;
+    if (latestStatus && ["failed","uncertain","stopped"].includes(latestStatus.phase)) {
+      return {ok:false, code:latestStatus.errorCode || "HANDOFF_START_FAILED", commentPosted, commentUrl,
+        message:latestStatus.errorMessage || `#${opts.issue} · ${latestStatus.phase}`};
+    }
+    if (!latestStatus?.handoffId && !workerAcknowledgedLaunch(latestStatus, envelope.requestId, worker)) {
       let logTail = "";
       try {
         logTail = (await fs.readFile(workerLogFile, "utf8")).trim().slice(-240);
@@ -1208,7 +1194,7 @@ async function launchHandoffFlow(opts, config) {
         code: "HANDOFF_TIMEOUT",
         commentPosted,
         commentUrl,
-        message: `clawhandoff oturumu 35 sn içinde yanıt vermedi (${chosenAgent.label}).${logTail ? ` Log: ${logTail}` : ""}`,
+        message: `clawhandoff oturumunun başlatıldığı doğrulanamadı (${chosenAgent.label}).${logTail ? ` Log: ${logTail}` : ""}`,
       };
     }
 
@@ -1217,7 +1203,8 @@ async function launchHandoffFlow(opts, config) {
       issueNumber: opts.issue,
       repo,
       agentLabel: chosenAgent.label,
-      handoffId: latestStatus.handoffId,
+      handoffId: latestStatus.handoffId || null,
+      awaitingHandoffId: !latestStatus.handoffId,
       worktreePath: winWorktreePath || latestStatus.worktreePath,
       envelopePath: path.relative(HUD_ROOT, envelopePath),
       markdownPath: path.relative(HUD_ROOT, markdownPath),
@@ -1228,38 +1215,6 @@ async function launchHandoffFlow(opts, config) {
   } finally {
     await lock?.release();
   }
-}
-
-async function updateSessionAndActiveIndex(handoffsDir, issueNumber, updatedRec) {
-  const statusFile = path.join(handoffsDir, `session-issue-${issueNumber}.json`);
-  const indexFile = path.join(handoffsDir, "active-sessions.json");
-  await writeJsonAtomic(statusFile, updatedRec);
-  const rawList = await readJsonOrDefault(indexFile, []);
-  const list = Array.isArray(rawList) ? rawList : [];
-  const filtered = list.filter(
-    (item) =>
-      item.handoffId !== updatedRec.handoffId &&
-      item.requestId !== updatedRec.requestId &&
-      Number(item.issueNumber) !== Number(issueNumber),
-  );
-  filtered.unshift(updatedRec);
-  await writeJsonAtomic(indexFile, filtered.slice(0, 25));
-}
-
-function buildWorktreeGitArgs(winWorktreePath, localRepoPath, issueNumber, subArgs) {
-  const baseFlags = ["-c", "safe.directory=*", "-c", "core.filemode=false", "-c", "core.autocrlf=false"];
-  const repoWtDir = localRepoPath
-    ? path.join(path.resolve(localRepoPath), ".git", "worktrees", `issue-${issueNumber}`)
-    : "";
-  if (repoWtDir && existsSync(repoWtDir) && winWorktreePath && existsSync(winWorktreePath)) {
-    return [
-      ...baseFlags,
-      `--git-dir=${repoWtDir}`,
-      `--work-tree=${winWorktreePath}`,
-      ...subArgs,
-    ];
-  }
-  return [...baseFlags, "-C", winWorktreePath, ...subArgs];
 }
 
 async function inspectCandidateFlow(opts, config) {
@@ -1275,16 +1230,17 @@ async function inspectCandidateFlow(opts, config) {
   const localRepoPath = config?.handoff?.localRepoPath || config?.watch?.localRepoPath || "";
   const wtPath = session.worktreePath || path.join(HUD_ROOT, "state", "worktrees", `issue-${opts.issue}`);
 
-  let headSha = session.headSha || null;
+  let headSha = null;
   let commitHeadline = "";
   let statSummary = "";
   let numstatSummary = { prodAdded: 0, prodDeleted: 0, testAdded: 0, testDeleted: 0, files: [] };
 
   if (existsSync(wtPath)) {
     try {
+      const checked=await checkedWorktree(session,localRepoPath);
       const { stdout: shaOut } = await execFileAsync(
         "git",
-        buildWorktreeGitArgs(wtPath, localRepoPath, opts.issue, ["rev-parse", "HEAD"]),
+        ["--git-dir="+checked.meta,"--work-tree="+checked.wt,"rev-parse","HEAD"],
         { timeout: 10_000, windowsHide: true },
       );
       if (/^[0-9a-f]{40}$/i.test(shaOut.trim())) {
@@ -1337,6 +1293,8 @@ async function inspectCandidateFlow(opts, config) {
     phase: session.phase,
     handoffId: session.handoffId,
     headSha,
+    requestId: session.requestId,
+    turnId: session.turnId,
     shortSha: headSha ? headSha.slice(0, 10) : null,
     commitHeadline,
     summary: session.summary || "",
@@ -1348,15 +1306,15 @@ async function inspectCandidateFlow(opts, config) {
 }
 
 async function continueSessionFlow(opts) {
-  if (!opts.issue || !opts.promptFile || !existsSync(opts.promptFile)) {
+  if (!opts.issue || (!opts.followupId && (!opts.promptFile || !existsSync(opts.promptFile)))) {
     return {
       ok: false,
       code: "INVALID_ARGS",
       message: "Issue numarası ve talimat dosyası (--prompt-file) gerekli.",
     };
   }
-  const promptText = (await fs.readFile(opts.promptFile, "utf8")).trim();
-  if (!promptText) {
+  let promptText = opts.followupId ? "" : (await fs.readFile(opts.promptFile, "utf8")).trim();
+  if (!opts.followupId && !promptText) {
     return { ok: false, code: "EMPTY_PROMPT", message: "Gönderilecek talimat metni boş olamaz." };
   }
 
@@ -1383,16 +1341,52 @@ async function continueSessionFlow(opts) {
     };
   }
   try {
+    const current=await readRecord(statusFile);
+    const job=await readRecord(jobFile);
+    if (!current || !job || !["settled","failed","published","stopped"].includes(current.phase) || current.pendingVerification || current.verificationPending ||
+        current.checkpoint?.pending || (current.archivedAt || current.dismissedAt) ||
+        current.requestId!==session.requestId || current.handoffId!==session.handoffId ||
+        job.envelope?.requestId!==current.requestId || job.repo!==current.repo || Number(job.issueNumber)!==opts.issue ||
+        (opts.repo && opts.repo.toLowerCase()!==current.repo?.toLowerCase()) ||
+        opts.expectedHandoffId!==current.handoffId || opts.expectedRequestId!==current.requestId ||
+        (current.turnId && opts.expectedTurnId!==current.turnId)) {
+      return {ok:false,code:"SESSION_OWNED",message:"Oturum veya doğrulama durumu değişti. Önce güncel turu inceleyin."};
+    }
+    let followup;
+    if (opts.followupId) {
+      try {
+        followup = await checkedFollowup(HUD_ROOT, current, opts.followupId);
+        promptText = followup.task.text;
+      } catch (e) { return {ok:false,code:"FOLLOWUP_CHANGED",message:e.message}; }
+    }
+    const instructionId=randomUUID();
+    const instructions=path.join(handoffsDir,"instructions");
+    await fs.mkdir(instructions,{recursive:true});
+    const instructionFile=path.join(instructions,"issue-"+opts.issue+"-"+instructionId+".txt");
+    const language = await readOperatorLanguage(HUD_ROOT);
+    const message = responseLanguageRule(language) + "\n\n" + promptText;
+    await registerLocalArtifacts(HUD_ROOT,{repo:current.repo,issueNumber:opts.issue,requestId:current.requestId,
+      handoffId:current.handoffId,instructionId});
+    await fs.writeFile(instructionFile,message,{encoding:"utf8",flag:"wx",mode:0o600});
+    if (followup) await atomicRecord(followup.file,{...followup.task,state:"claimed",instructionId});
+    const owner={expectedRequestId:current.requestId,expectedHandoffId:current.handoffId,expectedTurnId:current.turnId};
+    await mergeSession(handoffsDir,opts.issue,{phase:"starting",instructionId,instructionFile,updatedAt:new Date().toISOString()},
+      {...owner,newTurn:true});
     await reportProgress(opts.issue, "1/2", `#${opts.issue} oturumuna yeni talimat iletiliyor...`);
     const runtime = String(session.targetId || "").startsWith("wsl-") ? "wsl" : process.platform;
-    await spawnWorkerProcess({
-      runtime,
-      jobFile,
-      workerLogFile,
-      issueNumber: opts.issue,
-      continueHandoffId: session.handoffId,
-      continueMessageFile: opts.promptFile,
-    });
+    try {
+      await spawnWorkerProcess({
+        runtime,jobFile,workerLogFile,issueNumber:opts.issue,
+        continueHandoffId:session.handoffId,continueMessageFile:instructionFile,
+      });
+    } catch(e) {
+      await mergeSession(handoffsDir,opts.issue,{phase:current.phase,instructionId:current.instructionId??null,
+        instructionFile:current.instructionFile??null,updatedAt:new Date().toISOString()},
+        {...owner,expectedPhase:"starting",expectedInstructionId:instructionId});
+      if (followup) await atomicRecord(followup.file,followup.task);
+      return {ok:false,code:"WORKER_NOT_STARTED",message:e.message};
+    }
+    if (followup) await atomicRecord(followup.file,{...followup.task,state:"started",instructionId,startedAt:new Date().toISOString()});
     await delay(1_500);
     return {
       ok: true,
@@ -1412,199 +1406,94 @@ async function abortOrDismissSessionFlow(opts) {
   }
   const handoffsDir = path.join(HUD_ROOT, "state", "handoffs");
   const statusFile = path.join(handoffsDir, `session-issue-${opts.issue}.json`);
-  const jobFile = path.join(handoffsDir, `job-issue-${opts.issue}.json`);
-  const indexFile = path.join(handoffsDir, "active-sessions.json");
-
-  if (opts.mode === "dismiss-session") {
-    const rawList = await readJsonOrDefault(indexFile, []);
-    const list = Array.isArray(rawList) ? rawList : [];
-    const next = list.filter((x) => Number(x.issueNumber) !== Number(opts.issue));
-    await writeJsonAtomic(indexFile, next);
-    return { ok: true, mode: "dismiss-session", issueNumber: opts.issue };
-  }
-
-  const session = await readJsonOrDefault(statusFile, null);
-  const job = await readJsonOrDefault(jobFile, null);
-  const targetArgs = job?.bridgeConfig?.targets?.[job?.targetId]?.args || [];
-  const sessIdx = Array.isArray(targetArgs) ? targetArgs.indexOf("--session") : -1;
-  const ocSessionKey = sessIdx >= 0 ? targetArgs[sessIdx + 1] : "";
-
-  if (ocSessionKey && String(session?.targetId || "").startsWith("wsl-")) {
-    await execFileAsync(
-      "wsl.exe",
-      [
-        "-e",
-        "bash",
-        "-lc",
-        `export PATH="$HOME/.local/bin:$PATH"; openclaw sessions delete "${ocSessionKey}" --yes --json >/dev/null 2>&1 || true`,
-      ],
-      { timeout: 12_000, windowsHide: true },
-    ).catch(() => {});
-  }
-
-  if (session) {
-    const stoppedRec = {
-      ...session,
-      ok: false,
-      phase: "stopped",
-      lifecycleStatus: "stopped",
-      directiveAction: null,
-      directiveReason: "Oturum kullanıcı tarafından durduruldu.",
-      updatedAt: new Date().toISOString(),
-    };
-    await updateSessionAndActiveIndex(handoffsDir, opts.issue, stoppedRec);
-  }
-  return { ok: true, mode: "abort-session", issueNumber: opts.issue };
+  const commandLock=await acquireIssueLaunchLock(handoffsDir,opts.issue);
+  if (!commandLock.acquired) return {ok:false,code:"SESSION_BUSY",message:"İşlem sürüyor."};
+  try {
+    const session=await readRecord(statusFile);
+    if (!session || (opts.repo && opts.repo.toLowerCase()!==session.repo?.toLowerCase()) ||
+        (opts.expectedHandoffId && opts.expectedHandoffId!==session.handoffId) ||
+        (opts.expectedRequestId && opts.expectedRequestId!==session.requestId) ||
+        (opts.expectedTurnId && opts.expectedTurnId!==session.turnId)) {
+      return {ok:false,code:"WRONG_SESSION",message:"Oturum kimliği değişti."};
+    }
+    if(opts.mode==="dismiss-session") {
+      if (["running","starting"].includes(session.phase)) return {ok:false,code:"SESSION_BUSY",message:"Etkin oturum gizlenemez."};
+      await dismissSession(handoffsDir,opts.issue,session.repo);
+    } else {
+      await mergeSession(handoffsDir,opts.issue,{phase:"stopped",ok:false,lifecycleStatus:"stopped",
+        directiveAction:null,directiveReason:"Yerel izleme kullanıcı tarafından durduruldu.",updatedAt:new Date().toISOString()},
+        {expectedHandoffId:session.handoffId,expectedRequestId:session.requestId});
+    }
+    return {ok:true,mode:opts.mode,issueNumber:opts.issue};
+  } finally { await commandLock.release(); }
 }
 
 async function previewTranscriptFlow(opts, config) {
-  if (!opts.issue) {
-    return { ok: false, code: "INVALID_ARGS", message: "Issue numarası gerekli." };
-  }
-  const localRepoPath = config?.handoff?.localRepoPath || config?.watch?.localRepoPath || "";
-  const handoffsDir = path.join(HUD_ROOT, "state", "handoffs");
-  await fs.mkdir(handoffsDir, { recursive: true });
-  const previewWinPath = path.join(handoffsDir, `transcript-preview-${opts.issue}.html`);
-  const previewWslPath = await toWslPath(previewWinPath);
-  const wslRepoParent = localRepoPath ? await toWslPath(path.dirname(path.resolve(localRepoPath))) : "/mnt/e";
-
-  const script = [
-    'export PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:$PATH";',
-    `AT="${wslRepoParent}/.agents/skills/agent-transcript/scripts/agent-transcript";`,
-    'if [ ! -x "$AT" ] && [ -x "$HOME/.agents/skills/agent-transcript/scripts/agent-transcript" ]; then AT="$HOME/.agents/skills/agent-transcript/scripts/agent-transcript"; fi;',
-    `FOUND=$("$AT" find --query "${opts.issue}" --since-days 14 --root "$HOME/.codex" --root "$HOME/.ocm/envs/daily/.openclaw" 2>/dev/null || true);`,
-    'FILE=$(printf "%s" "$FOUND" | node -e \'try{const d=JSON.parse(require("fs").readFileSync(0,"utf8"));process.stdout.write(String(d[0]?.file||""));}catch{}\');',
-    'if [ -z "$FILE" ]; then echo "NO_TRANSCRIPT"; exit 2; fi;',
-    `"$AT" preview --session "$FILE" --out "${previewWslPath}" --title "Issue #${opts.issue}"`,
-  ].join(" ");
-
+  const dir = path.join(HUD_ROOT, "state", "handoffs");
   try {
-    await execFileAsync("wsl.exe", ["-e", "bash", "-c", script], {
-      timeout: 25_000,
-      windowsHide: true,
-    });
-    return { ok: true, issueNumber: opts.issue, previewPath: previewWinPath };
-  } catch (err) {
-    return {
-      ok: false,
-      code: "NO_SAFE_TRANSCRIPT",
-      message: `#${opts.issue} için önizlenebilecek arındırılmış yerel oturum kaydı bulunamadı.`,
-    };
+    const repoPath = config.handoff?.localRepoPath || config.watch?.localRepoPath;
+    if (!repoPath || !Number.isSafeInteger(opts.issue) || opts.issue <= 0) throw Error("Issue veya depo bilgisi eksik.");
+    const session = await findSession(dir, opts.issue);
+    if (opts.repo && opts.repo.toLowerCase() !== session?.repo?.toLowerCase()) throw Error("Oturum deposu değişti.");
+    const {prepareTranscript,renderSessionTranscript} = await import("./transcript.mjs");
+    return await prepareTranscript(dir,session,()=>renderSessionTranscript(session,repoPath,toWslPath,execFileAsync));
+  } catch (error) {
+    return {ok:false,code:"NO_SAFE_TRANSCRIPT",message:error.message};
   }
 }
 
-async function publishPrFlow(opts, config) {
-  if (!opts.issue) {
-    return { ok: false, code: "INVALID_ARGS", message: "Issue numarası gerekli." };
-  }
-  const handoffsDir = path.join(HUD_ROOT, "state", "handoffs");
-  const lock = await acquireIssueLaunchLock(handoffsDir, opts.issue);
-  if (!lock.acquired) {
-    return {
-      ok: false,
-      code: "LAUNCH_IN_PROGRESS",
-      message: `#${opts.issue} üzerinde başka bir işlem devam ediyor.`,
-    };
-  }
+export function buildDefaultPrBody({
+  issueNumber,
+  issueTitle = "",
+  summaryText = "",
+  commitSubject = "",
+  numstat = null,
+  checkLines = [],
+  extraNote = "",
+}) {
+  const prodDelta = (numstat?.prodAdded || 0) - (numstat?.prodDeleted || 0);
+  const prodDeltaSign = prodDelta > 0 ? `+${prodDelta}` : `${prodDelta}`;
+  const whyText = summaryText || commitSubject || `Addresses #${issueNumber}.`;
+  const userImpactText =
+    commitSubject && commitSubject !== whyText
+      ? commitSubject
+      : `Resolves the reported failure in #${issueNumber} without changing unrelated behavior.`;
+  const bodyLines = [
+    `Closes #${issueNumber}`,
+    ``,
+    `## What Problem This Solves`,
+    ``,
+    issueTitle
+      ? `Fixes #${issueNumber} (${issueTitle.replace(/^\[Bug\]:\s*/i, "")}).`
+      : `Fixes #${issueNumber}.`,
+    ``,
+    `## Why This Change Was Made`,
+    ``,
+    whyText,
+    ``,
+    `## User Impact`,
+    ``,
+    userImpactText,
+    ``,
+    `## Evidence`,
+    ``,
+    `- **Production vs. Test LOC delta:** production \`+${numstat?.prodAdded || 0} / -${numstat?.prodDeleted || 0}\` (net \`${prodDeltaSign}\`), tests \`+${numstat?.testAdded || 0} / -${numstat?.testDeleted || 0}\``,
+    ...(checkLines.length > 0 ? checkLines : [`- \`git diff --check\` -> exit \`0\``]),
+    ...(extraNote ? [``, `### Additional Verification`, ``, extraNote] : []),
+    ``,
+  ];
+  return bodyLines.join("\n");
+}
 
-  try {
-    const inspected = await inspectCandidateFlow(opts, config);
-    if (!inspected.ok || !inspected.headSha) {
-      return {
-        ok: false,
-        code: "NO_CANDIDATE_COMMIT",
-        message: inspected.message || `#${opts.issue} için doğrulanmış bir Stage-1 aday commit bulunamadı.`,
-      };
-    }
-
-    const repo = opts.repo || inspected.repo || config?.watch?.repo || config?.repositories?.[0] || "openclaw/openclaw";
-    const viewer = config?.viewerHandle || "MertBasar0";
-    const localRepoPath = config?.handoff?.localRepoPath || config?.watch?.localRepoPath || "";
-    const statusFile = path.join(handoffsDir, `session-issue-${opts.issue}.json`);
-    const jobFile = path.join(handoffsDir, `job-issue-${opts.issue}.json`);
-    const session = await readJsonOrDefault(statusFile, {});
-    const job = await readJsonOrDefault(jobFile, null);
-    const wtPath = session.worktreePath || path.join(HUD_ROOT, "state", "worktrees", `issue-${opts.issue}`);
-    let branchName = `fix/issue-${opts.issue}`;
-
-    // Step 1/5: Fetch upstream/main & rebase candidate cleanly
-    await reportProgress(opts.issue, "1/5", `#${opts.issue} aday dalı güncel main üzerine rebase ediliyor...`);
-    let finalSha = inspected.headSha;
-    let commitSubject = inspected.commitHeadline || `fix: resolve issue #${opts.issue}`;
-
-    try {
-      const { stdout: curBranchOut } = await execFileAsync(
-        "git",
-        buildWorktreeGitArgs(wtPath, localRepoPath, opts.issue, ["rev-parse", "--abbrev-ref", "HEAD"]),
-        { timeout: 10_000, windowsHide: true },
-      );
-      const curBranch = curBranchOut.trim();
-      if (curBranch && curBranch !== "HEAD" && curBranch !== "main") {
-        branchName = curBranch;
-      }
-    } catch {}
-
-    let baseRef = "origin/main";
-    try {
-      await execFileAsync("git", ["-C", localRepoPath, "fetch", "upstream", "main", "--quiet"], {
-        timeout: 45_000,
-        windowsHide: true,
-      });
-      baseRef = "upstream/main";
-    } catch {
-      await execFileAsync("git", ["-C", localRepoPath, "fetch", "origin", "main", "--quiet"], {
-        timeout: 45_000,
-        windowsHide: true,
-      }).catch(() => {});
-    }
-
-    await execFileAsync(
-      "git",
-      buildWorktreeGitArgs(wtPath, localRepoPath, opts.issue, ["checkout", "-B", branchName, finalSha]),
-      { timeout: 20_000, windowsHide: true },
-    );
-
-    try {
-      await execFileAsync(
-        "git",
-        buildWorktreeGitArgs(wtPath, localRepoPath, opts.issue, ["rebase", baseRef]),
-        { timeout: 120_000, windowsHide: true },
-      );
-    } catch (rebErr) {
-      await execFileAsync(
-        "git",
-        buildWorktreeGitArgs(wtPath, localRepoPath, opts.issue, ["rebase", "--abort"]),
-        { timeout: 15_000, windowsHide: true },
-      ).catch(() => {});
-      throw new Error(
-        `#${opts.issue} dalı ${baseRef} üzerine rebase edilirken çakışma oluştu. '💬 Devam' butonuyla ajana rebase talimatı verebilirsiniz.`,
-      );
-    }
-
-    await execFileAsync(
-      "git",
-      buildWorktreeGitArgs(wtPath, localRepoPath, opts.issue, ["diff", "--check", `${baseRef}..HEAD`]),
-      { timeout: 15_000, windowsHide: true },
-    );
-
-    const { stdout: newShaOut } = await execFileAsync(
-      "git",
-      buildWorktreeGitArgs(wtPath, localRepoPath, opts.issue, ["rev-parse", "HEAD"]),
-      { timeout: 10_000, windowsHide: true },
-    );
-    finalSha = newShaOut.trim().toLowerCase();
-
-    const { stdout: subjOut } = await execFileAsync(
-      "git",
-      ["-C", localRepoPath, "show", "-s", "--format=%s", finalSha],
-      { timeout: 10_000, windowsHide: true },
-    );
-    if (subjOut.trim()) commitSubject = subjOut.trim();
-
-    // Step 2/5: Collect claimedChecks + operator notes & build OpenClaw PR body
+async function preparePublication(opts,config,t,session,dir) {
+    const repo=t.repo, localRepoPath=config.handoff?.localRepoPath || config.watch?.localRepoPath;
+    const handoffsDir=dir;
+    const inspected=await inspectCandidateFlow(opts,config);
+    const commitSubject=await t.git(["show","-s","--format=%s",t.localSha]);
+    // Build the reviewed PR description before persisting its publish intent.
     await reportProgress(opts.issue, "2/5", `#${opts.issue} PR gövdesi ve kanıt (Evidence) bölümü hazırlanıyor...`);
     let extraNote = "";
-    if (opts.promptFile && existsSync(opts.promptFile)) {
+    if (opts.promptFile) {
       extraNote = (await fs.readFile(opts.promptFile, "utf8")).trim();
     }
 
@@ -1625,244 +1514,74 @@ async function publishPrFlow(opts, config) {
     } catch {}
 
     let claimedChecks = [];
-    const targetArgs = job?.bridgeConfig?.targets?.[job?.targetId]?.args || [];
-    const sessIdx = Array.isArray(targetArgs) ? targetArgs.indexOf("--session") : -1;
-    const ocSessionKey = sessIdx >= 0 ? targetArgs[sessIdx + 1] : "";
-    if (ocSessionKey && String(session?.targetId || "").startsWith("wsl-")) {
-      try {
-        const { stdout: histOut } = await execFileAsync(
-          "wsl.exe",
-          [
-            "-e",
-            "bash",
-            "-lc",
-            `export PATH="$HOME/.local/bin:$PATH"; openclaw gateway call chat.history --params '{"sessionKey":"${ocSessionKey}","limit":4}' --json`,
-          ],
-          { timeout: 15_000, windowsHide: true },
-        );
-        const hist = JSON.parse(histOut);
-        for (const m of (hist?.messages || []).slice().reverse()) {
-          if (m?.role !== "assistant") continue;
-          const txt = Array.isArray(m.content)
-            ? m.content.map((c) => c?.text || "").join("\n")
-            : String(m.content || "");
-          const fence = /```handoff-result\s*([\s\S]*?)```/i.exec(txt);
-          if (fence) {
-            const parsed = JSON.parse(fence[1].trim());
-            if (Array.isArray(parsed.claimedChecks)) {
-              claimedChecks = parsed.claimedChecks;
-            }
-            break;
-          }
-        }
-      } catch {}
+    if (session.replyFile) {
+      const replyFile=path.resolve(HUD_ROOT,session.replyFile);
+      const relative=path.relative(path.join(dir,"turns"),replyFile);
+      if (relative.startsWith("..") || path.isAbsolute(relative)) throw new Error("Oturum kanıtı yolu doğrulanamadı.");
+      const reply=await readRecord(replyFile);
+      if (!reply || reply.repo!==session.repo || reply.issueNumber!==opts.issue ||
+          reply.requestId!==session.requestId || reply.handoffId!==session.handoffId ||
+          reply.turnId!==session.turnId || reply.headSha!==t.localSha) throw new Error("Kanıt bu aday tura ait değil.");
+      if(Array.isArray(reply.reported?.claimedChecks)) claimedChecks=reply.reported.claimedChecks;
     }
 
-    const refreshedInspect = await inspectCandidateFlow(opts, config);
-    const ns = refreshedInspect.numstat || inspected.numstat;
-    const prodDelta = (ns?.prodAdded || 0) - (ns?.prodDeleted || 0);
-    const prodDeltaSign = prodDelta > 0 ? `+${prodDelta}` : `${prodDelta}`;
+    const ns = inspected.numstat;
 
     const prTitle = (opts.prTitle || commitSubject.replace(/\s*\(#\d+\)\s*$/, "")).trim();
     const summaryText =
       session.summary ||
       inspected.summary ||
-      `Resolves #${opts.issue} at the owning boundary with regression test coverage.`;
+      commitSubject;
 
     const checkLines = claimedChecks
       .slice(0, 8)
       .map((c) => `- \`${c.command}\` -> exit \`${c.exitCode}\` (${c.environment || "local"})`);
 
     const bodyPath = path.join(handoffsDir, `pr-body-issue-${opts.issue}.md`);
-    if (opts.bodyFile && existsSync(opts.bodyFile)) {
+    if (opts.bodyFile) {
       const customBody = await fs.readFile(opts.bodyFile, "utf8");
       await fs.writeFile(bodyPath, customBody, "utf8");
     } else {
-      const bodyLines = [
-        `Closes #${opts.issue}`,
-        ``,
-        `## What Problem This Solves`,
-        ``,
-        issueTitle
-          ? `Fixes #${opts.issue} (${issueTitle.replace(/^\[Bug\]:\s*/i, "")}).`
-          : `Fixes #${opts.issue}.`,
-        ``,
-        `## User Impact`,
-        ``,
-        `Users and operators hitting the workflow in #${opts.issue} now get the expected behavior without regressions on neighboring routes or configurations.`,
-        ``,
-        `## Why This Change Was Made`,
-        ``,
-        summaryText,
-        ``,
-        `## Evidence`,
-        ``,
-        `- **Production vs. Test LOC delta:** production \`+${ns?.prodAdded || 0} / -${ns?.prodDeleted || 0}\` (net \`${prodDeltaSign}\`), tests \`+${ns?.testAdded || 0} / -${ns?.testDeleted || 0}\``,
-        ...(checkLines.length > 0 ? checkLines : [`- \`git diff --check\` -> exit \`0\``]),
-        ...(extraNote ? [``, `### Additional Verification`, ``, extraNote] : []),
-        ``,
-      ];
-      await fs.writeFile(bodyPath, bodyLines.join("\n"), "utf8");
-    }
-
-    if (opts.includeTranscript && localRepoPath) {
-      await reportProgress(opts.issue, "2/5", `#${opts.issue} arındırılmış oturum kaydı (Agent Transcript) ekleniyor...`);
-      const bodyWsl = await toWslPath(bodyPath);
-      const wslRepoParent = await toWslPath(path.dirname(path.resolve(localRepoPath)));
-      const trScript = [
-        'export PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:$PATH";',
-        `AT="${wslRepoParent}/.agents/skills/agent-transcript/scripts/agent-transcript";`,
-        'if [ ! -x "$AT" ] && [ -x "$HOME/.agents/skills/agent-transcript/scripts/agent-transcript" ]; then AT="$HOME/.agents/skills/agent-transcript/scripts/agent-transcript"; fi;',
-        `FOUND=$("$AT" find --query "${opts.issue}" --since-days 14 --root "$HOME/.codex" --root "$HOME/.ocm/envs/daily/.openclaw" 2>/dev/null || true);`,
-        'FILE=$(printf "%s" "$FOUND" | node -e \'try{const d=JSON.parse(require("fs").readFileSync(0,"utf8"));process.stdout.write(String(d[0]?.file||""));}catch{}\');',
-        `if [ -n "$FILE" ]; then "$AT" append-body --body "${bodyWsl}" --session "$FILE" --out "${bodyWsl}"; fi`,
-      ].join(" ");
-      await execFileAsync("wsl.exe", ["-e", "bash", "-c", trScript], {
-        timeout: 25_000,
-        windowsHide: true,
-      }).catch(() => {});
-    }
-
-    // Step 3/5: Push branch to origin (contributor fork)
-    await reportProgress(opts.issue, "3/5", `#${opts.issue} dalı (${branchName}) fork deposuna gönderiliyor...`);
-    await execFileAsync(
-      "git",
-      ["-C", localRepoPath, "push", "origin", `${finalSha}:refs/heads/${branchName}`, "--force-with-lease"],
-      { timeout: 60_000, windowsHide: true },
-    );
-
-    // Step 4/5: Create Draft PR -> Poll mergeable -> Mark Ready
-    await reportProgress(opts.issue, "4/5", `#${opts.issue} için taslak PR açılıp mergeable hesaplaması bekleniyor...`);
-    const headSpec = `${viewer}:${branchName}`;
-    let prNumber = null;
-    let prUrl = null;
-    let isDraft = false;
-
-    const { stdout: existingOut } = await runGhResilient([
-      "pr",
-      "list",
-      "--repo",
-      repo,
-      "--head",
-      headSpec,
-      "--state",
-      "open",
-      "--json",
-      "number,url,isDraft",
-    ]);
-    const existingPrs = JSON.parse(existingOut || "[]");
-    if (Array.isArray(existingPrs) && existingPrs.length > 0) {
-      prNumber = existingPrs[0].number;
-      prUrl = existingPrs[0].url;
-      isDraft = Boolean(existingPrs[0].isDraft);
-      await runGhResilient([
-        "pr",
-        "edit",
-        String(prNumber),
-        "--repo",
-        repo,
-        "--title",
-        prTitle,
-        "--body-file",
+      await fs.writeFile(
         bodyPath,
-      ]);
-    } else {
-      const { stdout: createdUrl } = await runGhResilient([
-        "pr",
-        "create",
-        "--repo",
-        repo,
-        "--base",
-        "main",
-        "--head",
-        headSpec,
-        "--title",
-        prTitle,
-        "--body-file",
-        bodyPath,
-        "--draft",
-      ]);
-      prUrl = createdUrl.trim();
-      const numMatch = /\/pull\/(\d+)\b/.exec(prUrl);
-      if (numMatch) prNumber = Number.parseInt(numMatch[1], 10);
-      isDraft = true;
+        buildDefaultPrBody({
+          issueNumber: opts.issue,
+          issueTitle,
+          summaryText,
+          commitSubject,
+          numstat: ns,
+          checkLines,
+          extraNote,
+        }),
+        "utf8",
+      );
     }
 
-    if (prNumber && isDraft) {
-      const mergeDeadline = Date.now() + 45_000;
-      while (Date.now() < mergeDeadline) {
-        try {
-          const { stdout: mOut } = await runGhResilient([
-            "pr",
-            "view",
-            String(prNumber),
-            "--repo",
-            repo,
-            "--json",
-            "mergeable",
-            "--jq",
-            ".mergeable",
-          ]);
-          const mv = mOut.trim();
-          if (mv && mv !== "UNKNOWN" && mv !== "null") {
-            break;
-          }
-        } catch {}
-        await delay(3_000);
-      }
-      await reportProgress(opts.issue, "4/5", `PR #${prNumber} incelemeye hazır (ready) durumuna alınıyor...`);
-      await runGhResilient(["pr", "ready", String(prNumber), "--repo", repo]);
+    if (opts.includeTranscript) {
+      const {approvedTranscript}=await import("./transcript.mjs");
+      const markdown=await approvedTranscript(dir,session,opts.transcriptHash);
+      await fs.appendFile(bodyPath,"\n\n"+markdown+"\n","utf8");
     }
 
-    // Step 5/5: Record published state & enroll PR in watch-state.json
-    await reportProgress(opts.issue, "5/5", `PR #${prNumber} izleme listesine ekleniyor...`);
-    const publishedRec = {
-      ...session,
-      ok: true,
-      phase: "published",
-      lifecycleStatus: "completed",
-      directiveAction: "COMPLETE",
-      directiveReason: prUrl ? `PR #${prNumber} açıldı` : null,
-      headSha: finalSha,
-      prNumber,
-      prUrl,
-      updatedAt: new Date().toISOString(),
-    };
-    await updateSessionAndActiveIndex(handoffsDir, opts.issue, publishedRec);
+    return {title:prTitle,body:await fs.readFile(bodyPath,"utf8")};
+}
 
-    if (prNumber) {
-      const watchEngine = resolveWatchEngineScript();
-      await execFileAsync(
-        process.execPath,
-        [watchEngine, "--mode", "track", "--track", `pr:${prNumber}`],
-        {
-          cwd: HUD_ROOT,
-          env: { ...process.env, OPENCLAW_RADAR_WORKSPACE: HUD_ROOT },
-          timeout: 10_000,
-          windowsHide: true,
-        },
-      ).catch(() => {});
-    }
-
-    return {
-      ok: true,
-      mode: "publish-pr",
-      issueNumber: opts.issue,
-      repo,
-      branchName,
-      headSha: finalSha,
-      prNumber,
-      prUrl,
-    };
-  } catch (err) {
-    return {
-      ok: false,
-      code: "PUBLISH_PR_FAILED",
-      message: err instanceof Error ? err.message : String(err),
-    };
-  } finally {
-    await lock.release();
-  }
+async function publishPrFlow(opts,config) {
+  const dir=path.join(HUD_ROOT,"state","handoffs");
+  if(!opts.issue) return {ok:false,code:"INVALID_ARGS",message:"Issue numarası gerekli."};
+  if(opts.dryRun && opts.mode!=="preview-update") return {ok:false,code:"PREVIEW_REQUIRED",message:"Önizleme için inspect-candidate veya preview-update kullanın."};
+  const lock=await acquireIssueLaunchLock(dir,opts.issue);
+  if(!lock.acquired) return {ok:false,code:"SESSION_BUSY",message:"Bu iş için başka bir işlem sürüyor."};
+  try {
+    return await publication(opts,config,{
+      dir, readGh:runGhResilient, writeGh:runGhOnce,
+      git:args=>execFileAsync("git",args,{timeout:90_000,maxBuffer:12*1024*1024,windowsHide:true}),
+      prepare:(t,s)=>preparePublication(opts,config,t,s,dir),
+      track:number=>execFileAsync(process.execPath,[resolveWatchEngineScript(),"--mode","track","--repo",opts.repo,"--track","pr:"+number],
+        {cwd:HUD_ROOT,env:{...process.env,OPENCLAW_RADAR_WORKSPACE:HUD_ROOT},timeout:10_000,windowsHide:true})
+    });
+  } catch(e) { return {ok:false,code:typeof e.code==="string"?e.code:"PUBLICATION_FAILED",message:e.message}; }
+  finally { await lock.release(); }
 }
 
 async function main() {
@@ -1876,8 +1595,7 @@ async function main() {
   }
 
   if (opts.mode === "status") {
-    const indexFile = path.join(HUD_ROOT, "state", "handoffs", "active-sessions.json");
-    const sessions = await readJsonOrDefault(indexFile, []);
+    const sessions = await listSessions(path.join(HUD_ROOT,"state","handoffs"));
     process.stdout.write(`${JSON.stringify({ ok: true, sessions }, null, 2)}\n`);
     return;
   }
@@ -1910,7 +1628,23 @@ async function main() {
     return;
   }
 
-  if (opts.mode === "publish-pr") {
+  if (["inspect-handoff","retry-verification","reconcile-turn","renew-handoff"].includes(opts.mode)) {
+    const {runBridgeOperation}=await import("./bridge-operations.mjs");
+    const res=await runBridgeOperation(opts,{hudRoot:HUD_ROOT,workerScript:WORKER_SCRIPT,toWslPath,
+      spawnWorkerProcess,acquireIssueLaunchLock,readJsonOrDefault});
+    process.stdout.write(JSON.stringify(res,null,2)+"\n");
+    if(!res.ok) process.exitCode=1;
+    return;
+  }
+  if(opts.mode==="repair-bindings") {
+    const res=await repairBindings(opts.repo,config,{
+      dir:path.join(HUD_ROOT,"state","handoffs"),readGh:runGhResilient,
+      git:args=>execFileAsync("git",args,{timeout:15_000,windowsHide:true})
+    });
+    process.stdout.write(JSON.stringify(res)+"\n");
+    return;
+  }
+  if (["publish-pr","preview-update","update-pr"].includes(opts.mode)) {
     const res = await publishPrFlow(opts, config);
     process.stdout.write(`${JSON.stringify(res, null, 2)}\n`);
     if (!res.ok) process.exitCode = 1;
@@ -1927,4 +1661,4 @@ async function main() {
   throw new Error(`Unknown mode: ${opts.mode}`);
 }
 
-await main();
+if(process.argv[1] && import.meta.url===pathToFileURL(path.resolve(process.argv[1])).href) await main();

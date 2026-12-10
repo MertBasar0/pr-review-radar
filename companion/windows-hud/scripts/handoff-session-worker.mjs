@@ -1,349 +1,441 @@
 #!/usr/bin/env node
 
-import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { assertWorkWritable } from "./work-identity.mjs";
+import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
-import { promisify } from "node:util";
+import { mergeSession, readRecord } from "./handoff-store.mjs";
+import { extractAgentRecommendation } from "./agent-guidance.mjs";
 
-const execFileAsync = promisify(execFile);
+const readStatus = readRecord;
 
-function extractOpenClawSessionTarget(bridgeConfig, targetId) {
-  const target = bridgeConfig?.targets?.[targetId];
-  const args = Array.isArray(target?.args) ? target.args : [];
-  const idx = args.indexOf("--session");
-  if (idx >= 0 && typeof args[idx + 1] === "string" && args[idx + 1].startsWith("agent:")) {
-    return {
-      command: target?.command || "openclaw",
-      sessionKey: args[idx + 1],
-    };
+function safeSegment(value) {
+  if (!value || !/^[\w.-]+$/.test(String(value)) || /^\.+$/.test(String(value))) {
+    throw new Error("Invalid identity for a local reply.");
   }
-  return null;
+  return String(value);
 }
 
-function parseHandoffResultBlock(messages) {
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
-    const m = messages[i];
-    if (m?.role !== "assistant") continue;
-    const text = Array.isArray(m.content)
-      ? m.content.map((c) => c?.text || "").join("\n")
-      : String(m.content || m.text || "");
-    const fence = /```handoff-result\s*([\s\S]*?)```/i.exec(text);
-    if (fence) {
-      try {
-        const parsed = JSON.parse(fence[1].trim());
-        return {
-          summary: parsed.summaryDelta || null,
-          headSha: parsed.candidateCommitSha || null,
-        };
-      } catch {}
-    }
-    if (text.trim()) {
-      return {
-        summary: text.trim().replace(/\s+/g, " ").slice(0, 280),
-        headSha: null,
-      };
-    }
-  }
-  return { summary: null, headSha: null };
+function getReplyPath(job, result) {
+  const parts = job.repo.split("/");
+  if (parts.length !== 2) throw new Error("Invalid repository for a local reply.");
+  const turn = result.turnId || "turn-" + Number(result.turnNumber || 0);
+  const relative = [
+    "state",
+    "handoffs",
+    "turns",
+    ...parts.map(safeSegment),
+    safeSegment(job.issueNumber),
+    safeSegment(result.handoffId),
+    safeSegment(turn) + ".json",
+  ].join("/");
+  const root = path.resolve(path.dirname(job.statusFile), "../..");
+  return { relative, absolute: path.join(root, relative) };
 }
 
-async function writeStatusAtomic(filePath, payload) {
-  await fs.mkdir(path.dirname(filePath), { recursive: true });
-  const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}`;
-  await fs.writeFile(tmp, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
-  await fs.rename(tmp, filePath);
-}
-
-function parseWorkerArgs(argv) {
-  let jobPath = "";
-  let attachHandoffId = "";
-  let continueHandoffId = "";
-  let continueMessageFile = "";
-  for (let i = 0; i < argv.length; i += 1) {
-    if (argv[i] === "--job-file" && argv[i + 1]) {
-      jobPath = path.resolve(argv[++i]);
-    } else if (argv[i] === "--attach-handoff-id" && argv[i + 1]) {
-      attachHandoffId = argv[++i].trim();
-    } else if (argv[i] === "--continue-handoff-id" && argv[i + 1]) {
-      continueHandoffId = argv[++i].trim();
-    } else if (argv[i] === "--continue-message-file" && argv[i + 1]) {
-      continueMessageFile = path.resolve(argv[++i]);
-    }
-  }
-  if (!jobPath) {
-    throw new Error("Missing --job-file <path>");
-  }
-  return { jobPath, attachHandoffId, continueHandoffId, continueMessageFile };
-}
-
-async function updateActiveIndex(indexFile, entry) {
-  if (!indexFile) return;
-  let list = [];
+async function writeReply(file, answer) {
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  const temp = file + ".tmp-" + randomUUID();
   try {
-    const raw = JSON.parse(await fs.readFile(indexFile, "utf8"));
-    if (Array.isArray(raw)) list = raw;
-  } catch {}
-  const filtered = list.filter(
-    (item) =>
-      item.handoffId !== entry.handoffId &&
-      item.requestId !== entry.requestId &&
-      Number(item.issueNumber) !== Number(entry.issueNumber),
-  );
-  filtered.unshift(entry);
-  await writeStatusAtomic(indexFile, filtered.slice(0, 25));
+    await fs.writeFile(temp, JSON.stringify(answer, null, 2) + "\n", {
+      encoding: "utf8",
+      mode: 0o600,
+    });
+    for (let i = 0; ; i++) {
+      try {
+        await fs.rename(temp, file);
+        break;
+      } catch (error) {
+        if (i >= 5 || !["EBUSY", "EPERM", "EACCES"].includes(error.code)) throw error;
+        await delay(15 * 2 ** i);
+      }
+    }
+  } finally {
+    await fs.rm(temp, { force: true }).catch(() => {});
+  }
 }
 
-async function main() {
-  const {
-    jobPath,
-    attachHandoffId: cliAttachId,
-    continueHandoffId: cliContinueId,
-    continueMessageFile,
-  } = parseWorkerArgs(process.argv.slice(2));
-  const job = JSON.parse(await fs.readFile(jobPath, "utf8"));
-  const {
-    clawhandoffEntry,
-    bridgeConfig,
-    targetId,
-    targetLabel,
-    issueNumber,
-    repo,
-    envelope,
-    worktreeName,
-    displayWorktreePath,
-    statusFile,
-    indexFile,
-  } = job;
-  const resumeHandoffId = cliAttachId || job.attachHandoffId || "";
-  const contHandoffId = cliContinueId || job.continueHandoffId || "";
-  const contMessage = continueMessageFile
-    ? (await fs.readFile(continueMessageFile, "utf8")).trim()
-    : "";
+export async function persistWorkerResult(job, result, options = {}) {
+  if (!result.handoffId) throw new Error("Bridge response has no handoff identity.");
+  const prior = await readStatus(job.statusFile);
+  if (options.replaceRequestId) {
+    if (
+      prior?.handoffId !== options.expectedHandoffId ||
+      prior?.requestId !== options.expectedRequestId ||
+      result.handoffId === prior.handoffId ||
+      !result.turnId ||
+      !Number.isInteger(result.turnNumber) ||
+      !result.lifecycleStatus ||
+      !result.orchestratorDirective
+    )
+      throw new Error("Renewal result or ownership changed.");
+  } else if (
+    (options.expectedHandoffId && result.handoffId !== options.expectedHandoffId) ||
+    (prior?.requestId && prior.requestId !== job.envelope.requestId) ||
+    (prior?.handoffId && prior.handoffId !== result.handoffId)
+  )
+    throw new Error("Unexpected bridge handoff.");
+  const directive = result.orchestratorDirective || {};
+  const observed = result.observed || null;
+  const pending = result.verificationPending === true;
+  const raw = typeof result.rawReplyText === "string" ? result.rawReplyText : null;
+  const sameTurn =
+    prior?.handoffId === result.handoffId && !!result.turnId && prior.turnId === result.turnId;
+  const status = result.lifecycleStatus;
+  const phase = pending
+    ? "verification_pending"
+    : status === "uncertain"
+      ? "uncertain"
+      : status === "failed"
+        ? "failed"
+        : status === "aborted"
+          ? "stopped"
+          : status === "running" || directive.action === "POLL_ATTACH"
+            ? "running"
+            : prior?.prNumber
+              ? "published"
+              : "settled";
+  const updatedAt = new Date().toISOString();
+  const headSha = result.reported?.candidateCommitSha || observed?.observedHeadSha || null;
+  const reply = getReplyPath(job, result);
+  // Bridge supplies the reply for the exact durable turn. A shared gateway's last message
+  // cannot establish this association, even when the session key and the timestamp match.
+  let replyFile = sameTurn ? prior?.replyFile || null : null;
+  if (raw || result.reported) {
+    const rawReplyText =
+      raw ?? (sameTurn && replyFile ? (await readStatus(reply.absolute))?.rawReplyText : null);
+    await writeReply(reply.absolute, {
+      version: 1,
+      repo: job.repo,
+      issueNumber: job.issueNumber,
+      handoffId: result.handoffId,
+      requestId: job.envelope.requestId,
+      turnId: result.turnId || null,
+      turnNumber: result.turnNumber,
+      runId: result.runId,
+      headSha,
+      rawReplyText,
+      recommendation: extractAgentRecommendation(rawReplyText),
+      reported: result.reported || null,
+      observed,
+      verificationPending: pending,
+      verificationError: result.verificationError || null,
+      updatedAt,
+    });
+    replyFile = reply.relative;
+  }
+  const verificationNotes = Array.isArray(observed?.verificationNotes)
+    ? observed.verificationNotes
+    : [];
+  const record = {
+    ok: !["failed", "uncertain", "stopped", "verification_pending"].includes(phase),
+    repo: job.repo,
+    issueNumber: job.issueNumber,
+    requestId: job.envelope.requestId,
+    targetId: job.targetId,
+    targetLabel: job.targetLabel,
+    handoffId: result.handoffId,
+    worktreeName: job.worktreeName || "issue-" + job.issueNumber,
+    worktreePath:
+      job.displayWorktreePath ||
+      prior?.worktreePath ||
+      (job.worktreeName &&
+      ["acp", "codex"].includes(job.bridgeConfig?.targets?.[job.targetId]?.transport)
+        ? path.join(
+            job.bridgeConfig.dataDir,
+            "worktrees",
+            result.handoffId + "-" + job.worktreeName,
+          )
+        : null),
+    phase,
+    lifecycleStatus: status,
+    dispatchState: result.dispatchState || null,
+    runId: result.runId || null,
+    turnId: result.turnId || null,
+    turnNumber: result.turnNumber ?? null,
+    remoteSessionKey:
+      result.remoteSessionKey || (!options.replaceRequestId && prior?.remoteSessionKey) || null,
+    remoteSessionUrl:
+      result.remoteSessionUrl || (!options.replaceRequestId && prior?.remoteSessionUrl) || null,
+    directiveAction: directive.action || null,
+    directiveReason: directive.reason || null,
+    verificationPending: pending,
+    verificationError: result.verificationError || null,
+    verificationNotes,
+    verificationState: pending
+      ? "pending"
+      : observed?.reachableRefVerified
+        ? "verified"
+        : "unverified",
+    replyFile,
+    summary:
+      result.reported?.summaryDelta ||
+      (raw
+        ? raw
+            .split(/\r?\n/)
+            .find((s) => s.trim())
+            ?.slice(0, 280)
+        : sameTurn && replyFile ? prior.summary : null),
+    headSha,
+    observedHeadSha: observed?.observedHeadSha || null,
+    errorCode: pending
+      ? "VERIFICATION_PENDING"
+      : status === "failed"
+        ? "RUN_FAILED"
+        : status === "uncertain"
+          ? "DELIVERY_UNCERTAIN"
+          : null,
+    errorMessage:
+      result.verificationError ||
+      (phase === "failed"
+        ? verificationNotes.join("\n") || directive.reason || "Target run failed"
+        : null),
+    startedAt: prior?.startedAt || updatedAt,
+    updatedAt,
+  };
+  return (
+    (await mergeSession(path.dirname(job.statusFile), job.issueNumber, record, options)) || record
+  );
+}
 
-  let startedAt = new Date().toISOString();
-  if (resumeHandoffId || contHandoffId) {
-    try {
-      const prev = JSON.parse(await fs.readFile(statusFile, "utf8"));
-      if (prev?.startedAt) startedAt = prev.startedAt;
-      if (contHandoffId && contMessage) {
-        const runningRec = {
-          ...prev,
-          ok: true,
-          phase: "running",
-          lifecycleStatus: "running",
-          directiveAction: "POLL_ATTACH",
-          directiveReason: "Yeni talimat gönderiliyor...",
-          updatedAt: new Date().toISOString(),
-        };
-        await writeStatusAtomic(statusFile, runningRec);
-        await updateActiveIndex(indexFile, runningRec);
-      }
-    } catch {}
-  } else {
-    await writeStatusAtomic(statusFile, {
-      ok: true,
-      phase: "starting",
-      issueNumber,
-      repo,
-      targetId,
-      targetLabel,
-      worktreePath: displayWorktreePath || null,
-      requestId: envelope.requestId,
-      startedAt,
-      updatedAt: startedAt,
+function polling(result) {
+  return (
+    !result.verificationPending &&
+    result.lifecycleStatus !== "uncertain" &&
+    result.orchestratorDirective?.action === "POLL_ATTACH"
+  );
+}
+
+function assertTurn(result, handoffId, turnId) {
+  if (result?.handoffId !== handoffId || (turnId && result.turnId !== turnId)) {
+    throw Object.assign(new Error("The monitored handoff or turn has changed."), {
+      code: "TURN_CHANGED",
     });
   }
+  return result;
+}
 
-  const modUrl = pathToFileURL(path.resolve(clawhandoffEntry)).href;
-  const { BridgeService } = await import(modUrl);
-  const bridge = new BridgeService(bridgeConfig);
-
-  try {
-    let result =
-      contHandoffId && contMessage
-        ? await bridge.continueHandoff({
-            handoffId: contHandoffId,
-            intent: "counter_evidence_or_followup",
-            message: contMessage,
-            waitBudgetMs: 1_000,
-          })
-        : resumeHandoffId
-          ? await bridge.attachHandoff({
-              handoffId: resumeHandoffId,
-              waitBudgetMs: 25_000,
-            })
-          : await bridge.startHandoff({
-              targetId,
-              envelope,
-              worktreeName: worktreeName || undefined,
-              waitBudgetMs: 1_000,
-              maxAutonomousTurns: 8,
-            });
-
-    const resolvedWtPath =
-      displayWorktreePath ||
-      (worktreeName &&
-      (bridgeConfig.targets?.[targetId]?.transport === "codex" ||
-        bridgeConfig.targets?.[targetId]?.transport === "acp")
-        ? path.join(bridgeConfig.dataDir, "worktrees", `${result.handoffId}-${worktreeName}`)
-        : null);
-
-    const resolvePhase = (res) => {
-      if (res.lifecycleStatus === "failed") return "failed";
-      const act = res.orchestratorDirective?.action;
-      if (act === "POLL_ATTACH" || res.lifecycleStatus === "running") return "running";
-      return "settled";
-    };
-
-    const buildRecord = (res) => {
-      const dir = res.orchestratorDirective;
-      const notes = Array.isArray(res.observed?.verificationNotes)
-        ? res.observed.verificationNotes.join("; ")
-        : null;
-      const phaseName = resolvePhase(res);
-      return {
-        ok: phaseName !== "failed",
-        phase: phaseName,
-        handoffId: res.handoffId,
-        requestId: envelope.requestId,
-        issueNumber,
-        repo,
-        targetId,
-        targetLabel,
-        lifecycleStatus: res.lifecycleStatus,
-        runId: res.runId ?? null,
-        remoteSessionKey: res.remoteSessionKey ?? null,
-        remoteSessionUrl: res.remoteSessionUrl ?? null,
-        worktreeName: worktreeName || `issue-${issueNumber}`,
-        worktreePath: resolvedWtPath,
-        directiveAction: dir?.action ?? null,
-        directiveReason: dir?.reason ?? null,
-        summary: res.reported?.summaryDelta ?? null,
-        headSha: res.reported?.candidateCommitSha ?? res.observed?.observedHeadSha ?? null,
-        errorMessage: phaseName === "failed" ? notes || dir?.reason || "Target run failed" : null,
-        startedAt,
-        updatedAt: new Date().toISOString(),
-      };
-    };
-
-    const initialRec = buildRecord(result);
-    const ocSession = extractOpenClawSessionTarget(bridgeConfig, targetId);
-
-    if (result.lifecycleStatus !== "uncertain" || !ocSession) {
-      await writeStatusAtomic(statusFile, initialRec);
-      await updateActiveIndex(indexFile, initialRec);
-    }
-
-    const maxRuntimeMs = 3 * 60 * 60 * 1000;
-    const deadline = Date.now() + maxRuntimeMs;
-
-    while (
-      result.orchestratorDirective?.action === "POLL_ATTACH" &&
-      Date.now() < deadline
-    ) {
-      await delay(2_000);
-      result = await bridge.attachHandoff({
-        handoffId: result.handoffId,
-        waitBudgetMs: 25_000,
+// Re-observe only the same durable turn. Never send another instruction here.
+// inspectHandoff is a local bridge lookup and can recover a reply already saved
+// before its transport lost the connection.
+export async function observeTurn(bridge, handoffId, turnId, deadline, wait = delay) {
+  const identity = { handoffId, expectedTurnId: turnId || undefined };
+  const terminalErrors = [
+    "TURN_CHANGED",
+    "STALE_TURN",
+    "INVALID_CONTRACT_CONFLICT",
+    "INVALID_INPUT",
+    "HANDOFF_NOT_FOUND",
+    "SESSION_NOT_FOUND",
+  ];
+  let lastError;
+  for (let attempt = 0; attempt < 3 && Date.now() < deadline; attempt++) {
+    try {
+      const response = await bridge.attachHandoff({
+        ...identity,
+        waitBudgetMs: Math.min(25_000, Math.max(1, deadline - Date.now())),
       });
-      if (result.lifecycleStatus === "uncertain" && ocSession) {
-        break;
-      }
-      const rec = buildRecord(result);
-      await writeStatusAtomic(statusFile, rec);
-      await updateActiveIndex(indexFile, rec);
+      return assertTurn(response, handoffId, turnId);
+    } catch (e) {
+      if (terminalErrors.includes(e.code)) throw e;
+      lastError = e;
     }
+    if (typeof bridge.inspectHandoff === "function") {
+      try {
+        const stored = assertTurn(await bridge.inspectHandoff(identity), handoffId, turnId);
+        if (!polling(stored)) return stored;
+      } catch (e) {
+        if (terminalErrors.includes(e.code)) throw e;
+        lastError = e;
+      }
+    }
+    if (attempt < 2 && Date.now() < deadline)
+      await wait(Math.min(250 * (attempt + 1), deadline - Date.now()));
+  }
+  throw Object.assign(new Error(lastError?.message || "Local turn observation timed out."), {
+    code: "MONITOR_UNAVAILABLE",
+  });
+}
 
-    if (result.lifecycleStatus === "uncertain" && ocSession) {
-      while (Date.now() < deadline) {
-        try {
-          const { stdout: descOut } = await execFileAsync(
-            ocSession.command,
-            [
-              "gateway",
-              "call",
-              "sessions.describe",
-              "--params",
-              JSON.stringify({ key: ocSession.sessionKey }),
-              "--json",
-            ],
-            { timeout: 15_000, windowsHide: true },
-          );
-          const desc = JSON.parse(descOut);
-          const sessStatus = desc?.session?.status;
-          if (sessStatus === "running") {
-            const liveRec = {
-              ...initialRec,
-              ok: true,
-              phase: "running",
-              lifecycleStatus: "running",
-              directiveAction: "POLL_ATTACH",
-              directiveReason: "Gateway session is actively running.",
-              updatedAt: new Date().toISOString(),
-            };
-            await writeStatusAtomic(statusFile, liveRec);
-            await updateActiveIndex(indexFile, liveRec);
-            await delay(15_000);
-            continue;
-          }
-          const { stdout: histOut } = await execFileAsync(
-            ocSession.command,
-            [
-              "gateway",
-              "call",
-              "chat.history",
-              "--params",
-              JSON.stringify({ sessionKey: ocSession.sessionKey, limit: 4 }),
-              "--json",
-            ],
-            { timeout: 15_000, windowsHide: true },
-          ).catch(() => ({ stdout: "{}" }));
-          const hist = JSON.parse(histOut || "{}");
-          const extracted = parseHandoffResultBlock(hist?.messages || []);
-          const failed = sessStatus === "failed" || sessStatus === "killed";
-          const doneRec = {
-            ...initialRec,
-            ok: !failed,
-            phase: failed ? "failed" : "settled",
-            lifecycleStatus: failed ? "failed" : "settled",
-            directiveAction: failed ? "ESCALATE_TO_HUMAN" : "CONTINUE_AUTONOMOUSLY",
-            directiveReason: null,
-            summary: extracted.summary,
-            headSha: extracted.headSha,
-            errorMessage: failed ? `Gateway session ended with status: ${sessStatus}` : null,
-            updatedAt: new Date().toISOString(),
-          };
-          await writeStatusAtomic(statusFile, doneRec);
-          await updateActiveIndex(indexFile, doneRec);
-          break;
-        } catch {
-          await delay(15_000);
-        }
-      }
+export async function runWorker(
+  job,
+  { resumeId, continueId, message, runtimeMs = 3 * 60 * 60 * 1000 } = {},
+) {
+  const folder = path.dirname(job.statusFile),
+    requestId = job.envelope.requestId;
+  if (path.basename(folder) === "handoffs" && path.basename(path.dirname(folder)) === "state") {
+    await assertWorkWritable(path.resolve(folder, "../.."), job.repo, job.issueNumber, "local", { requestId, handoffId: continueId || resumeId });
+  }
+  const prior = await readStatus(job.statusFile);
+  if (
+    prior?.repo &&
+    (prior.repo.toLowerCase() !== job.repo.toLowerCase() ||
+      Number(prior.issueNumber) !== job.issueNumber)
+  )
+    throw new Error("Job and session belong to different issues.");
+  if (continueId && (!message?.trim() || resumeId))
+    throw new Error("Invalid continuation instruction.");
+  const explicitId = continueId || resumeId;
+  const renewal = Boolean(!explicitId && job.previousHandoffId && prior?.requestId !== requestId);
+  if (renewal) {
+    if (
+      !prior ||
+      !job.previousRequestId ||
+      prior.requestId !== job.previousRequestId ||
+      prior.handoffId !== job.previousHandoffId ||
+      (job.previousTurnId && prior.turnId !== job.previousTurnId)
+    ) {
+      throw new Error("The selected handoff is no longer eligible for this renewal.");
     }
-  } catch (err) {
-    const errRec = {
+  } else if (
+    (prior?.requestId && prior.requestId !== requestId) ||
+    (explicitId && prior?.handoffId !== explicitId)
+  )
+    throw new Error("The selected handoff or request has changed.");
+
+  // The generation job may be replayed after the new session was committed.
+  // In that case watch it through its existing ID; explicit continue/attach
+  // always refer to their own generation, ignoring inherited previous* fields.
+  const existingId = explicitId || (!renewal && prior?.handoffId) || null;
+  const owner = renewal
+    ? {
+        expectedHandoffId: prior.handoffId,
+        expectedRequestId: prior.requestId,
+        expectedTurnId: prior.turnId,
+        replaceRequestId: true,
+        newTurn: true,
+        newSession: true,
+      }
+    : {
+        expectedHandoffId: existingId || undefined,
+        expectedRequestId: prior?.requestId,
+        newTurn: !!continueId,
+        newSession: !existingId,
+      };
+  const base = {
+    issueNumber: job.issueNumber,
+    repo: job.repo,
+    requestId,
+    targetId: job.targetId,
+    targetLabel: job.targetLabel,
+    worktreePath: job.displayWorktreePath || prior?.worktreePath || null,
+    requestedAt: prior ? undefined : job.requestedAt,
+    startedAt: prior?.startedAt || new Date().toISOString(),
+  };
+
+  let bridge, result;
+  const deadline = Date.now() + runtimeMs;
+  try {
+    // A retry after process.exit reuses this job's requestId. Do not clear or
+    // reserve the previous owner while waiting for its successor's first result.
+    if (!renewal && (!existingId || continueId)) {
+      await mergeSession(
+        folder,
+        job.issueNumber,
+        {
+          ...base,
+          phase: "running",
+          ok: true,
+          workerPid: process.pid,
+          lifecycleStatus: "running",
+          updatedAt: new Date().toISOString(),
+        },
+        owner,
+      );
+    }
+    const { BridgeService } = await import(pathToFileURL(path.resolve(job.clawhandoffEntry)).href);
+    bridge = new BridgeService(job.bridgeConfig);
+    if (continueId) {
+      result = await bridge.continueHandoff({
+        handoffId: continueId,
+        intent: "counter_evidence_or_followup",
+        message,
+        waitBudgetMs: 1000,
+      });
+    } else if (existingId) {
+      if (
+        prior?.verificationPending ||
+        ["verification_pending", "uncertain"].includes(prior?.phase)
+      ) {
+        result = assertTurn(
+          await bridge.inspectHandoff({ handoffId: existingId, expectedTurnId: prior?.turnId }),
+          existingId,
+          prior?.turnId,
+        );
+      } else result = await observeTurn(bridge, existingId, prior?.turnId, deadline);
+    } else {
+      result = await bridge.startHandoff({
+        targetId: job.targetId,
+        envelope: job.envelope,
+        worktreeName: job.worktreeName || undefined,
+        waitBudgetMs: 1000,
+      });
+    }
+    for (;;) {
+      if (existingId && !owner.replaceRequestId && result.handoffId !== existingId)
+        throw new Error("Unexpected bridge handoff.");
+      const saved = await persistWorkerResult(job, result, owner);
+      // Identity, PR binding and the full new turn enter the session together.
+      Object.assign(owner, {
+        expectedHandoffId: result.handoffId,
+        expectedRequestId: requestId,
+        expectedTurnId: result.turnId,
+        replaceRequestId: false,
+        newSession: false,
+        newTurn: false,
+      });
+      if (saved.phase === "stopped" || !polling(result)) return;
+      await delay(Math.min(2000, Math.max(0, deadline - Date.now())));
+      const current = await readStatus(job.statusFile);
+      if (
+        current?.phase === "stopped" ||
+        current?.handoffId !== result.handoffId ||
+        current?.requestId !== requestId
+      )
+        return;
+      result = await observeTurn(bridge, result.handoffId, result.turnId, deadline);
+    }
+  } catch (error) {
+    // The previous generation remains a valid, inspectable session while an
+    // unconfirmed replacement is retried with the immutable generation job.
+    if (owner.replaceRequestId) throw error;
+    if (["TURN_CHANGED", "STALE_TURN", "INVALID_CONTRACT_CONFLICT"].includes(error.code))
+      throw error;
+    const uncertain = error.code === "MONITOR_UNAVAILABLE";
+    const failed = {
+      ...base,
       ok: false,
-      phase: "failed",
-      issueNumber,
-      repo,
-      targetId,
-      targetLabel,
-      worktreePath: displayWorktreePath || null,
-      requestId: envelope.requestId,
-      errorCode: err?.code ?? "WORKER_ERROR",
-      errorMessage: err instanceof Error ? err.message : String(err),
-      startedAt,
+      phase: uncertain ? "uncertain" : "failed",
+      errorCode: error.code || "WORKER_ERROR",
+      errorMessage: error.message || String(error),
       updatedAt: new Date().toISOString(),
     };
-    await writeStatusAtomic(statusFile, errRec);
-    await updateActiveIndex(indexFile, errRec);
-    process.exitCode = 1;
+    if (owner.expectedHandoffId) failed.handoffId = owner.expectedHandoffId;
+    await mergeSession(folder, job.issueNumber, failed, owner);
+    throw error;
   } finally {
-    await bridge.close().catch(() => {});
+    if (bridge) await bridge.close().catch(() => {});
   }
 }
 
-await main();
+if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
+  const args = process.argv.slice(2);
+  const arg = (name) => {
+    const i = args.indexOf(name);
+    return i >= 0 ? args[i + 1] : "";
+  };
+  try {
+    const job = JSON.parse(await fs.readFile(arg("--job-file"), "utf8"));
+    const file = arg("--continue-message-file");
+    await runWorker(job, {
+      resumeId: arg("--attach-handoff-id") || job.attachHandoffId,
+      continueId: arg("--continue-handoff-id") || job.continueHandoffId,
+      message: file ? (await fs.readFile(file, "utf8")).trim() : "",
+    });
+  } catch (error) {
+    process.stderr.write((error.message || String(error)) + "\n");
+    process.exitCode = 1;
+  }
+}
