@@ -31,6 +31,12 @@ workspace:
       path: scripts/pr-radar-engine.mjs
     - source: workspace/scripts/resolve-mergeability.mjs
       path: scripts/resolve-mergeability.mjs
+    - source: workspace/scripts/claim-signals.mjs
+      path: scripts/claim-signals.mjs
+    - source: workspace/scripts/state-files.mjs
+      path: scripts/state-files.mjs
+    - source: workspace/scripts/watch-store.mjs
+      path: scripts/watch-store.mjs
     - source: workspace/scripts/watch-and-vet-engine.mjs
       path: scripts/watch-and-vet-engine.mjs
     - source: workspace/references/gh-queries-and-tiers.md

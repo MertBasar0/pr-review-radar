@@ -5,6 +5,10 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
+import { createHash, randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
+import { boundPrs, mergeSweep, readState, withStateLock } from "./watch-store.mjs";
+import { isBotLogin, isClaimComment } from "./claim-signals.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -233,18 +237,24 @@ async function writeJsonAtomic(filePath, data) {
   await fs.mkdir(path.dirname(filePath), { recursive: true });
   const tmpPath = `${filePath}.tmp-${process.pid}-${Date.now()}`;
   await fs.writeFile(tmpPath, `${JSON.stringify(data, null, 2)}\n`, "utf8");
-  await fs.rename(tmpPath, filePath);
+  for (let attempt=0;;attempt++) {
+    try { await fs.rename(tmpPath, filePath); break; }
+    catch (e) {
+      if (attempt>=5 || !["EBUSY","EPERM","EACCES"].includes(e.code)) { await fs.rm(tmpPath,{force:true});throw e; }
+      await delay(25*(attempt+1));
+    }
+  }
 }
 
-function deduplicateFailingChecks(rollup, ignoredCheckNames = []) {
+export function observeChecks(pr, actionRuns, ignoredCheckNames = [], rollupState = null) {
   const ignored = new Set(ignoredCheckNames.map((n) => sanitizeDisplayField(n, 60).toLowerCase()));
-  const entries = Array.isArray(rollup) ? rollup : [];
+  const entries = Array.isArray(pr.statusCheckRollup) ? pr.statusCheckRollup : [];
   const latestByKey = new Map();
   entries.forEach((item, index) => {
     const wf = sanitizeDisplayField(item?.workflowName ?? "", 40);
     const rawName = sanitizeDisplayField(item?.name ?? item?.context ?? "check", 60) || "check";
     const key = `${wf.toLowerCase()}::${rawName.toLowerCase()}`;
-    const ts = String(item?.completedAt ?? item?.startedAt ?? "");
+    const ts = [item.startedAt, item.completedAt, item.createdAt].filter(t => Date.parse(t) > 0).sort().at(-1) || "";
     const prev = latestByKey.get(key);
     if (
       !prev ||
@@ -255,21 +265,55 @@ function deduplicateFailingChecks(rollup, ignoredCheckNames = []) {
     }
   });
 
-  const failingSet = new Set();
+  const failed = new Set();
+  const failures = new Set();
+  const approvals = new Set();
+  const runLinks = new Set();
+  const belongs = run => run.head_sha === pr.headRefOid && run.event === "pull_request" &&
+    (!run.pull_requests?.length || run.pull_requests.some(p => p.number === pr.number)) &&
+    (!run.head_branch || !pr.headRefName || run.head_branch === pr.headRefName);
+  const pendingRuns = (actionRuns?.workflow_runs || []).filter(run => belongs(run) &&
+    (run.status === "action_required" || run.conclusion === "action_required"));
+  for (const run of pendingRuns) {
+    if (/^https:\/\/github\.com\//i.test(run.html_url)) approvals.add(run.html_url);
+  }
+  let pending = false, cancelled = false, passed = false, actionCheck = false, unknown = false;
   for (const { item, rawName } of latestByKey.values()) {
     if (ignored.has(rawName.toLowerCase())) continue;
-    const conclusion = String(item?.conclusion ?? item?.state ?? "").toUpperCase();
-    if (
-      ["FAILURE", "TIMED_OUT", "ACTION_REQUIRED", "ERROR", "STARTUP_FAILURE"].includes(conclusion)
-    ) {
-      failingSet.add(rawName);
+    const result = String(item.conclusion || item.state || item.status || "").toUpperCase();
+    const url = item.detailsUrl || item.targetUrl || "";
+    const prefix = `https://github.com/${pr.repo || ""}/actions/runs/`;
+    if (url.toLowerCase().startsWith(prefix.toLowerCase())) {
+      const runId = url.slice(prefix.length).split(/[/?#]/)[0];
+      if (/^[1-9]\d*$/.test(runId)) runLinks.add(prefix + runId);
     }
+    if (["FAILURE", "TIMED_OUT", "ERROR", "STARTUP_FAILURE"].includes(result)) {
+      failed.add(rawName);
+      if (/^https:\/\//i.test(url)) failures.add(url);
+    } else if (result === "ACTION_REQUIRED") {
+      // A third-party check can require an action unrelated to GitHub workflow approval.
+      actionCheck = true;
+    } else if (["PENDING", "EXPECTED", "QUEUED", "IN_PROGRESS", "WAITING", "REQUESTED"].includes(result)) pending = true;
+    else if (["CANCELLED", "STALE"].includes(result)) cancelled = true;
+    else if (result === "SUCCESS") passed = true;
+    else if (!["SKIPPED", "NEUTRAL"].includes(result)) unknown = true;
   }
-  return asciiSort(Array.from(failingSet));
+  let ciState = "unknown";
+  if (failed.size) ciState = "failed";
+  else if (pendingRuns.length) ciState = "approval_required";
+  else if (cancelled) ciState = "cancelled";
+  else if (pending || ["PENDING", "EXPECTED"].includes(rollupState)) ciState = "pending";
+  else if (passed && !unknown && !actionCheck && rollupState === "SUCCESS" && actionRuns) ciState = "passed";
+  return {
+    ciState, failingChecks: asciiSort([...failed]), failingCheckUrls: [...failures],
+    ciRunUrls: [...new Set([...approvals, ...runLinks])],
+    approvalRunUrls: [...approvals], actionRequiredCount: actionRuns ? pendingRuns.length : null,
+  };
 }
 
-function extractFirstLine(body) {
-  for (const rawLine of String(body ?? "").split(/\r?\n/)) {
+export function extractFirstLine(body) {
+  const withoutComments = String(body ?? "").replace(/<!--[\s\S]*?-->/g, "");
+  for (const rawLine of withoutComments.split(/\r?\n/)) {
     const clean = sanitizeDisplayField(rawLine, 140);
     if (clean) return clean;
   }
@@ -298,20 +342,110 @@ function isViewerOwnCommit(commitItem, viewerHandle, viewerAliases = []) {
   return false;
 }
 
-async function fetchTrackedPrSnapshot(repo, number, ignoredChecks) {
-  const pr = await runGhJson([
+export function commentRevisions(comments) {
+  return comments.filter(c=>c?.id || c?.url).map(c=>({
+    id:String(c.id||c.url), url:c.url||null, author:normalizeHandle(c.author?.login),
+    excerpt:extractFirstLine(c.body||""), body:String(c.body||""),
+    revision:createHash("sha256").update(String(c.body||"")).digest("hex"),
+    updatedAt:c.updatedAt||c.createdAt||null,
+  }));
+}
+
+async function approvalRuns(repo, head, gh) {
+  const runs = [];
+  const seen = new Set();
+  for (let page = 1; ; page++) {
+    const data = await gh(["api", `repos/${repo}/actions/runs?head_sha=${head}&event=pull_request&status=action_required&per_page=100&page=${page}`]);
+    if (!Array.isArray(data?.workflow_runs)) throw new Error("Incomplete Actions response");
+    for (const run of data.workflow_runs) {
+      if (!seen.has(run.id)) runs.push(run);
+      seen.add(run.id);
+    }
+    if (data.workflow_runs.length < 100 || page * 100 >= data.total_count) break;
+  }
+  return { workflow_runs: runs };
+}
+
+async function readPrReview(repo, number, head, gql) {
+  const [owner, name] = repo.split("/");
+  const query = `query($owner:String!, $name:String!, $after:String) {
+    repository(owner:$owner, name:$name) { pullRequest(number:${number}) {
+      headRefOid
+      commits(last:1) { nodes { commit { oid statusCheckRollup { state } } } }
+      reviewThreads(first:50, after:$after) { pageInfo { endCursor hasNextPage }
+        nodes { id isResolved isOutdated path line originalLine
+          firstComment: comments(first:1) { nodes { id body url author { login } updatedAt originalCommit { oid } } }
+          lastComment: comments(last:1) { nodes { id body author { login } updatedAt } }
+        }
+      }
+    } }
+  }`;
+  const threads = [];
+  let rollupState = null, cursor = null;
+  const cursors = new Set();
+  try {
+    do {
+      const data = await gql(query, { owner, name, ...(cursor ? { after: cursor } : {}) });
+      const pr = data?.repository?.pullRequest;
+      if (pr?.headRefOid !== head) {
+        if (pr?.headRefOid) throw Object.assign(new Error("PR head changed during observation"), {code:"PR_HEAD_CHANGED"});
+        throw new Error("Incomplete review response");
+      }
+      const commit = pr.commits?.nodes?.[0]?.commit;
+      if (commit?.oid === head) rollupState = commit.statusCheckRollup?.state || null;
+      const connection = pr.reviewThreads;
+      if (!Array.isArray(connection?.nodes) || typeof connection?.pageInfo?.hasNextPage !== "boolean") {
+        throw new Error("Incomplete thread response");
+      }
+      for (const thread of connection.nodes) {
+        const first = thread?.firstComment?.nodes?.[0], last = thread?.lastComment?.nodes?.[0];
+        if (!thread?.id || !first?.id || !last?.id || typeof thread.isResolved !== "boolean") {
+          throw new Error("Incomplete thread");
+        }
+        const revision = createHash("sha256").update(JSON.stringify([
+          first.id, first.body, first.updatedAt, last.id, last.body, last.updatedAt,
+          thread.isResolved, thread.isOutdated, thread.path, thread.line,
+        ])).digest("hex");
+        threads.push({
+          id: thread.id, url: first.url, author: normalizeHandle(first.author?.login),
+          excerpt: extractFirstLine(first.body), body: first.body || "", revision,
+          updatedAt: [first.updatedAt, last.updatedAt].filter(Boolean).sort().at(-1) || null,
+          resolved: thread.isResolved, outdated: thread.isOutdated, path: thread.path,
+          line: thread.line ?? thread.originalLine ?? null, headSha: first.originalCommit?.oid || null,
+          latestReply: last.id === first.id ? null : { author: normalizeHandle(last.author?.login), body: last.body || "" },
+        });
+      }
+      if (!connection.pageInfo.hasNextPage) break;
+      cursor = connection.pageInfo.endCursor;
+      if (!cursor || cursors.has(cursor)) throw new Error("Incomplete review pagination");
+      cursors.add(cursor);
+    } while (cursor);
+    return { threads, complete:true, rollupState };
+  } catch (error) {
+    if (error.code === "PR_HEAD_CHANGED") throw error;
+    return { threads, complete:false, rollupState };
+  }
+}
+
+export async function fetchTrackedPrSnapshot(repo, number, ignoredChecks = [], gh = runGhJson, gql = runGhGraphqlQuery) {
+  if (!REPO_SLUG_RE.test(repo) || !Number.isSafeInteger(number) || number < 1) throw new Error("Invalid PR reference");
+  const pr = await gh([
     "pr",
     "view",
     String(number),
     "--repo",
     repo,
     "--json",
-    "number,title,url,state,labels,comments,mergeable,statusCheckRollup",
+    "number,title,url,state,labels,comments,mergeable,reviewDecision,isDraft,statusCheckRollup,headRefOid,headRefName,headRepository,headRepositoryOwner,baseRefName",
   ]);
-  const rawCommits = await runGhJson([
+  if (!pr || pr.number!==number || !["OPEN","MERGED","CLOSED"].includes(pr.state) || !/^[0-9a-f]{40}$/i.test(pr.headRefOid)) {
+    throw new Error("Incomplete PR snapshot for #"+number);
+  }
+  const [rawCommits, actionRuns, review] = await Promise.all([gh([
     "api",
     `repos/${repo}/pulls/${number}/commits?per_page=100`,
-  ]);
+  ]), pr.state === "OPEN" ? approvalRuns(repo, pr.headRefOid, gh).catch(() => null) : null,
+  pr.state === "OPEN" ? readPrReview(repo, number, pr.headRefOid, gql) : { threads: [], complete: false }]);
   const labels = asciiSort(
     (Array.isArray(pr?.labels) ? pr.labels : [])
       .map((l) => sanitizeDisplayField(l?.name ?? l, 60))
@@ -332,9 +466,17 @@ async function fetchTrackedPrSnapshot(repo, number, ignoredChecks) {
     };
   });
 
+  const verifiedAt = new Date().toISOString();
   return {
     snapshot: {
       kind: "pr",
+      repo, verifiedAt, headRefOid:pr.headRefOid, headRefName:pr.headRefName,
+      headRepository:pr.headRepository?.nameWithOwner||null, headRepositoryOwner:pr.headRepositoryOwner?.login||null,
+      baseRefName:pr.baseRefName, commentRevisions:commentRevisions(comments),
+      reviewDecision: pr.reviewDecision || null, isDraft: pr.isDraft ?? null,
+      reviewThreads: review.threads, reviewThreadsComplete: review.complete,
+      reviewThreadsVerifiedAt: review.complete ? verifiedAt : null,
+      ...observeChecks({ ...pr, repo }, actionRuns, ignoredChecks, review.rollupState),
       number,
       title: sanitizeDisplayField(pr?.title ?? "", 140),
       url: String(pr?.url ?? `https://github.com/${repo}/pull/${number}`),
@@ -343,7 +485,6 @@ async function fetchTrackedPrSnapshot(repo, number, ignoredChecks) {
       commentCount: comments.length,
       lastCommentAuthor: sanitizeDisplayField(lastComment?.author?.login ?? "", 60) || null,
       mergeable: String(pr?.mergeable ?? "UNKNOWN").toUpperCase(),
-      failingChecks: deduplicateFailingChecks(pr?.statusCheckRollup, ignoredChecks),
       commits: commitsDetailed.map(({ sha, author, headline }) => ({ sha, author, headline })),
     },
     comments,
@@ -361,6 +502,9 @@ async function fetchTrackedIssueSnapshot(repo, number) {
     "--json",
     "number,title,url,state,labels,comments",
   ]);
+  if (issue?.number !== number || !["OPEN", "CLOSED"].includes(issue.state)) {
+    throw new Error(`Incomplete issue response for ${repo}#${number}`);
+  }
   const labels = asciiSort(
     (Array.isArray(issue?.labels) ? issue.labels : [])
       .map((l) => sanitizeDisplayField(l?.name ?? l, 60))
@@ -372,10 +516,11 @@ async function fetchTrackedIssueSnapshot(repo, number) {
   return {
     snapshot: {
       kind: "issue",
+      repo, verifiedAt:new Date().toISOString(), commentRevisions:commentRevisions(comments),
       number,
       title: sanitizeDisplayField(issue?.title ?? "", 140),
       url: String(issue?.url ?? `https://github.com/${repo}/issues/${number}`),
-      state: String(issue?.state ?? "OPEN").toUpperCase(),
+      state: issue.state,
       labels,
       commentCount: comments.length,
       lastCommentAuthor: sanitizeDisplayField(lastComment?.author?.login ?? "", 60) || null,
@@ -385,10 +530,37 @@ async function fetchTrackedIssueSnapshot(repo, number) {
   };
 }
 
-function diffTrackedEntry(prev, curr, comments, commitsDetailed, viewerHandle, viewerAliases, lang) {
+export function diffTrackedEntry(prev, curr, comments, commitsDetailed, viewerHandle, viewerAliases, lang) {
   const changes = [];
   const viewer = normalizeHandle(viewerHandle);
   const tr = lang !== "en";
+  if (Number.isInteger(curr.actionRequiredCount) && curr.actionRequiredCount>0 && curr.actionRequiredCount!==prev.actionRequiredCount)
+    changes.push((tr?"CI onayı bekleniyor: ":"CI approval requested: ")+curr.actionRequiredCount);
+  if (prev.reviewThreadsComplete && curr.reviewThreadsComplete) {
+    const earlier = new Map((prev.reviewThreads || []).map(row => [row.id, row]));
+    for (const thread of curr.reviewThreads) {
+      const old = earlier.get(thread.id);
+      if (old?.revision === thread.revision) continue;
+      const message = thread.resolved ? (tr ? "İnceleme konuşması çözüldü" : "Review thread resolved") :
+        (tr ? "Açık inceleme konuşması" : "Open review thread");
+      changes.push(message + " · " + thread.path + " · " + thread.url);
+    }
+  }
+  const previous = new Map((prev.commentRevisions||[]).map(c=>[c.id,c]));
+  const now = new Date().toISOString();
+  const latestExternal = (curr.commentRevisions||[]).filter(c=>c.author && c.author!==viewer)
+    .map(c=>{
+      const old = previous.get(c.id);
+      c.updatedAt=old && old.revision!==c.revision ? now : old?.updatedAt||c.updatedAt;
+      if (old && old.revision!==c.revision) {
+        changes.push((tr ? "Yorum güncellendi" : "Comment edited")+" (@"+c.author+") "+(c.url||""));
+      }
+      return c;
+    }).sort((a,b)=>String(b.updatedAt||"").localeCompare(String(a.updatedAt||"")));
+  curr.latestExternalComment=latestExternal[0]||null;
+  if(prev.headRefOid && curr.headRefOid && prev.headRefOid!==curr.headRefOid) {
+    changes.push((tr?"PR dalı güncellendi: ":"PR head changed: ")+curr.headRefOid.slice(0,8));
+  }
 
   if (prev.state && curr.state !== prev.state) {
     if (curr.kind === "pr") {
@@ -572,6 +744,15 @@ function extractDistinctiveTitleWords(title) {
   return unique;
 }
 
+export function hasIssueClaimSignal(issue) {
+  const assignees = Array.isArray(issue?.assignees) ? issue.assignees : [];
+  if (assignees.some((a) => Boolean(normalizeHandle(typeof a === "string" ? a : a?.login)))) {
+    return true;
+  }
+  const comments = Array.isArray(issue?.comments) ? issue.comments : [];
+  return comments.some((c) => !isBotLogin(c?.author?.login) && isClaimComment(c?.body));
+}
+
 function isClawSweeperCommentAuthor(login) {
   const norm = normalizeHandle(login);
   return norm === "clawsweeper" || norm === "clawsweeper[bot]";
@@ -644,7 +825,7 @@ async function fetchIssuesBatchGraphql(owner, name, issueNumbers) {
     const fields = chunk
       .map(
         (num) =>
-          `i${num}: issue(number: ${num}) { number title url state createdAt body labels(first: 30) { nodes { name } } comments(first: 40) { nodes { body author { login } } } }`,
+          `i${num}: issue(number: ${num}) { number title url state createdAt body labels(first: 30) { nodes { name } } assignees(first: 10) { nodes { login } } comments(first: 40) { nodes { body author { login } } } }`,
       )
       .join(" ");
     const query = `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${fields} } }`;
@@ -660,6 +841,7 @@ async function fetchIssuesBatchGraphql(owner, name, issueNumbers) {
           createdAt: node.createdAt ?? "",
           body: node.body ?? "",
           labels: (node.labels?.nodes ?? []).map((l) => sanitizeDisplayField(l?.name ?? "", 70)).filter(Boolean),
+          assignees: (node.assignees?.nodes ?? []).map((a) => normalizeHandle(a?.login ?? "")).filter(Boolean),
           comments: node.comments?.nodes ?? [],
         });
       }
@@ -716,7 +898,7 @@ async function vetIssuesBatch(repo, issueNumbers, watchCfg) {
     if (!issue) continue;
     if (String(issue.state).toUpperCase() !== "OPEN") continue;
     if (issue.labels.some((lbl) => blockedSet.has(lbl.toLowerCase()))) continue;
-    if (issue.comments.some((c) => !isClawSweeperCommentAuthor(c?.author?.login))) continue;
+    if (hasIssueClaimSignal(issue)) continue;
     if (isClawSweeperBuildingFix(issue.comments, issue.labels)) continue;
     surviving.push(issue);
   }
@@ -930,7 +1112,7 @@ async function revalidateExistingCandidatesBatch(repo, candidates, blockedLabels
       if (!issue) return true;
       if (String(issue.state).toUpperCase() !== "OPEN") return false;
       if (issue.labels.some((l) => blockedSet.has(l.toLowerCase()))) return false;
-      if (issue.comments.some((c) => !isClawSweeperCommentAuthor(c?.author?.login))) return false;
+      if (hasIssueClaimSignal(issue)) return false;
       if (isClawSweeperBuildingFix(issue.comments, issue.labels)) return false;
       return true;
     });
@@ -1200,9 +1382,33 @@ async function runCollectSurface(opts, config) {
   return evidence;
 }
 
+export async function repairCompanionBindings(repo,configFile,root=WORKSPACE_ROOT,invoke=execFileAsync) {
+  try {
+    await fs.access(path.join(root,"state","handoffs"));
+    const launcher=path.join(root,"scripts","handoff-launcher.mjs");
+    await fs.access(launcher);
+    const {stdout}=await invoke(process.execPath,[launcher,"--mode","repair-bindings","--repo",repo,"--config",configFile],
+      {cwd:root,env:{...process.env,OPENCLAW_RADAR_WORKSPACE:root},timeout:30_000,windowsHide:true,maxBuffer:4*1024*1024});
+    const data=JSON.parse(stdout);
+    if(!Array.isArray(data.errors)||!Array.isArray(data.repaired)) throw new Error("Unexpected repair response");
+    return data;
+  } catch(e) {
+    if(e.code==="ENOENT") return {repaired:[],errors:[]}; // Standalone template has no companion.
+    return {repaired:[],errors:[{message:e.message}]};
+  }
+}
+
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
   const config = (await readJsonOrNull(opts.config)) ?? {};
+  const watchRepo=opts.repoOverride || config.watch?.repo || config.repositories?.[0] || "";
+  // Each configured repository has its own watch file. Keep the legacy location for the default.
+  const defaultRepo=config.watch?.repo||config.repositories?.[0]||"";
+  if (REPO_SLUG_RE.test(watchRepo) && defaultRepo && watchRepo.toLowerCase()!==defaultRepo.toLowerCase()) {
+    const slug=watchRepo.toLowerCase().replace("/","__");
+    opts.stateFile=path.join(path.dirname(opts.stateFile),slug+"-"+path.basename(opts.stateFile));
+    opts.reportFile=path.join(path.dirname(opts.reportFile),slug+"-"+path.basename(opts.reportFile));
+  }
 
   if (opts.mode === "collect-surface") {
     const evidence = await runCollectSurface(opts, config);
@@ -1211,38 +1417,40 @@ async function main() {
   }
 
   if (opts.mode === "import-state") {
-    if (!opts.importFrom) {
-      throw new Error("Expected --import-from <state/file.json>");
-    }
-    const ext = await readJsonOrNull(opts.importFrom);
-    if (!ext || (!Array.isArray(ext.tracked) && !Array.isArray(ext.seenIssues))) {
-      throw new Error(`Invalid watch state file: ${opts.importFrom}`);
-    }
-    const current = (await readJsonOrNull(opts.stateFile)) ?? {};
-    const mergedSeen = Array.from(
-      new Set([
-        ...(Array.isArray(ext.seenIssues) ? ext.seenIssues : []),
-        ...(Array.isArray(current.seenIssues) ? current.seenIssues : []),
-      ]),
-    )
-      .map((n) => Number.parseInt(String(n), 10))
-      .filter((n) => Number.isInteger(n) && n > 0)
-      .slice(0, SEEN_ISSUES_CAP);
+    return withStateLock(opts.stateFile, async () => {
+      if (!opts.importFrom) {
+        throw new Error("Expected --import-from <state/file.json>");
+      }
+      const ext = await readJsonOrNull(opts.importFrom);
+      if (!ext || (!Array.isArray(ext.tracked) && !Array.isArray(ext.seenIssues))) {
+        throw new Error(`Invalid watch state file: ${opts.importFrom}`);
+      }
+      const current = (await readState(opts.stateFile)) ?? {};
+      const mergedSeen = Array.from(
+        new Set([
+          ...(Array.isArray(ext.seenIssues) ? ext.seenIssues : []),
+          ...(Array.isArray(current.seenIssues) ? current.seenIssues : []),
+        ]),
+      )
+        .map((n) => Number.parseInt(String(n), 10))
+        .filter((n) => Number.isInteger(n) && n > 0)
+        .slice(0, SEEN_ISSUES_CAP);
 
-    const nextState = {
-      version: 1,
-      importedAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-      tracked: Array.isArray(ext.tracked) ? ext.tracked : current.tracked ?? [],
-      seenIssues: mergedSeen,
-      activeCandidates: Array.isArray(current.activeCandidates) ? current.activeCandidates : [],
-      claimedIssues: Array.isArray(current.claimedIssues) ? current.claimedIssues : [],
-    };
-    await writeJsonAtomic(opts.stateFile, nextState);
-    process.stdout.write(
-      `${JSON.stringify({ ok: true, trackedCount: nextState.tracked.length, seenCount: nextState.seenIssues.length }, null, 2)}\n`,
-    );
-    return;
+      const nextState = {
+        ...current,
+        version: 1,
+        importedAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        tracked: Array.isArray(ext.tracked) ? ext.tracked : current.tracked ?? [],
+        seenIssues: mergedSeen,
+        activeCandidates: Array.isArray(current.activeCandidates) ? current.activeCandidates : [],
+        claimedIssues: Array.isArray(current.claimedIssues) ? current.claimedIssues : [],
+      };
+      await writeJsonAtomic(opts.stateFile, nextState);
+      process.stdout.write(
+        `${JSON.stringify({ ok: true, trackedCount: nextState.tracked.length, seenCount: nextState.seenIssues.length }, null, 2)}\n`,
+      );
+    });
   }
 
   if (
@@ -1251,55 +1459,60 @@ async function main() {
     opts.mode === "dismiss-candidate" ||
     opts.mode === "mark-claimed"
   ) {
-    const state = (await readJsonOrNull(opts.stateFile)) ?? {
-      version: 1,
-      updatedAt: new Date().toISOString(),
-      tracked: [],
-      seenIssues: [],
-      activeCandidates: [],
-      claimedIssues: [],
-    };
-    if (opts.mode === "track" && opts.trackSpec) {
-      const m = /^(pr|issue):(\d+)$/i.exec(opts.trackSpec.trim());
-      if (!m) throw new Error(`Expected --track pr:<number> or issue:<number>, got: ${opts.trackSpec}`);
-      const kind = m[1].toLowerCase();
-      const number = Number.parseInt(m[2], 10);
-      if (!state.tracked.some((t) => t.kind === kind && Number(t.number) === number)) {
-        state.tracked.push({ kind, number });
+    return withStateLock(opts.stateFile, async () => {
+      const state = (await readState(opts.stateFile)) ?? {
+        version: 1,
+        updatedAt: new Date().toISOString(),
+        tracked: [],
+        seenIssues: [],
+        activeCandidates: [],
+        claimedIssues: [],
+      };
+      if (opts.mode === "track" && opts.trackSpec) {
+        const m = /^(pr|issue):(\d+)$/i.exec(opts.trackSpec.trim());
+        if (!m) throw new Error(`Expected --track pr:<number> or issue:<number>, got: ${opts.trackSpec}`);
+        const kind = m[1].toLowerCase();
+        const number = Number.parseInt(m[2], 10);
+        state.untracked=(state.untracked||[]).filter(k=>k!==[watchRepo.toLowerCase(),kind,number].join("#"));
+        state.archived=(state.archived||[]).filter(t=>!(t.kind===kind && Number(t.number)===number));
+        if (!state.tracked.some((t) => t.kind === kind && Number(t.number) === number)) {
+          state.tracked.push({ kind, number });
+        }
+      } else if (opts.mode === "untrack" && opts.untrackSpec) {
+        const m = /^(pr|issue):(\d+)$/i.exec(opts.untrackSpec.trim());
+        if (!m) throw new Error(`Expected --untrack pr:<number> or issue:<number>, got: ${opts.untrackSpec}`);
+        const kind = m[1].toLowerCase();
+        const number = Number.parseInt(m[2], 10);
+        state.tracked = (state.tracked ?? []).filter(
+          (t) => !(t.kind === kind && Number(t.number) === number),
+        );
+        state.archived=(state.archived||[]).filter(t=>!(t.kind===kind && Number(t.number)===number));
+        state.untracked=[...new Set([...(state.untracked||[]),[watchRepo.toLowerCase(),kind,number].join("#")])];
+      } else if (opts.mode === "dismiss-candidate" && opts.dismissIssue > 0) {
+        state.activeCandidates = (state.activeCandidates ?? []).filter(
+          (c) => Number(c.number) !== opts.dismissIssue,
+        );
+      } else if (opts.mode === "mark-claimed" && opts.markClaimedIssue > 0) {
+        const num = opts.markClaimedIssue;
+        state.activeCandidates = (state.activeCandidates ?? []).filter(
+          (c) => Number(c.number) !== num,
+        );
+        if (!state.tracked.some((t) => t.kind === "issue" && Number(t.number) === num)) {
+          state.tracked.push({ kind: "issue", number: num });
+        }
+        const claimed = Array.isArray(state.claimedIssues) ? state.claimedIssues : [];
+        claimed.unshift({
+          number: num,
+          handoffId: opts.handoffId || null,
+          worktreePath: opts.worktreePath || null,
+          claimedAt: new Date().toISOString(),
+        });
+        state.claimedIssues = claimed.slice(0, 30);
       }
-    } else if (opts.mode === "untrack" && opts.untrackSpec) {
-      const m = /^(pr|issue):(\d+)$/i.exec(opts.untrackSpec.trim());
-      if (!m) throw new Error(`Expected --untrack pr:<number> or issue:<number>, got: ${opts.untrackSpec}`);
-      const kind = m[1].toLowerCase();
-      const number = Number.parseInt(m[2], 10);
-      state.tracked = (state.tracked ?? []).filter(
-        (t) => !(t.kind === kind && Number(t.number) === number),
-      );
-    } else if (opts.mode === "dismiss-candidate" && opts.dismissIssue > 0) {
-      state.activeCandidates = (state.activeCandidates ?? []).filter(
-        (c) => Number(c.number) !== opts.dismissIssue,
-      );
-    } else if (opts.mode === "mark-claimed" && opts.markClaimedIssue > 0) {
-      const num = opts.markClaimedIssue;
-      state.activeCandidates = (state.activeCandidates ?? []).filter(
-        (c) => Number(c.number) !== num,
-      );
-      if (!state.tracked.some((t) => t.kind === "issue" && Number(t.number) === num)) {
-        state.tracked.push({ kind: "issue", number: num });
-      }
-      const claimed = Array.isArray(state.claimedIssues) ? state.claimedIssues : [];
-      claimed.unshift({
-        number: num,
-        handoffId: opts.handoffId || null,
-        worktreePath: opts.worktreePath || null,
-        claimedAt: new Date().toISOString(),
-      });
-      state.claimedIssues = claimed.slice(0, 30);
-    }
-    state.updatedAt = new Date().toISOString();
-    await writeJsonAtomic(opts.stateFile, state);
-    process.stdout.write(`${JSON.stringify({ ok: true, state }, null, 2)}\n`);
-    return;
+      state.updatedAt = new Date().toISOString();
+      await writeJsonAtomic(opts.stateFile, state);
+      process.stdout.write(`${JSON.stringify({ ok: true, state }, null, 2)}\n`);
+    });
   }
 
   // Default mode: "sweep"
@@ -1323,18 +1536,31 @@ async function main() {
   const viewerHandle = config.viewerHandle ?? "";
   const viewerAliases = Array.isArray(watchCfg.viewerAliases) ? watchCfg.viewerAliases : [];
   const ignoredChecks = Array.isArray(config.ignoredChecks) ? config.ignoredChecks : [];
-  const existingState = await readJsonOrNull(opts.stateFile);
+  const started = new Date().toISOString()+"/"+randomUUID();
+  const existingState = await readState(opts.stateFile);
+  const bindingRepair=await repairCompanionBindings(repo,opts.config);
   const firstRun = !existingState || !Array.isArray(existingState.tracked);
 
-  const inputTracked = firstRun
+  const tracked = firstRun
     ? Array.isArray(watchCfg.seedTracked)
       ? watchCfg.seedTracked
       : []
     : existingState.tracked;
+  const requested=new Map(tracked.map(x=>[x.kind+"#"+x.number,x]));
+  const archives=new Map((existingState?.archived||[]).map(x=>[x.kind+"#"+x.number,x]));
+  for(const item of await boundPrs(path.dirname(opts.stateFile),repo)) {
+    const key=item.kind+"#"+item.number;
+    if(!archives.has(key) && !requested.has(key) &&
+       !(existingState?.untracked||[]).includes(repo.toLowerCase()+"#"+key)) requested.set(key,item);
+  }
+  for(const [key,item] of archives) {
+    if (item.state==="CLOSED" && (!item.verifiedAt || Date.now()-Date.parse(item.verifiedAt)>3600000)) requested.set(key,item);
+  }
+  const inputTracked=[...requested.values()];
 
   const nextTracked = [];
   const deltaEvents = [];
-  const errors = [];
+  const errors = bindingRepair.errors.map(e=>"PR binding"+(e.issueNumber?" #"+e.issueNumber:"")+": "+sanitizeDisplayField(e.message,110));
 
   for (const item of inputTracked) {
     const kind = item?.kind === "pr" ? "pr" : "issue";
@@ -1347,7 +1573,14 @@ async function main() {
           ? await fetchTrackedPrSnapshot(repo, number, ignoredChecks)
           : await fetchTrackedIssueSnapshot(repo, number);
       const curr = fetched.snapshot;
+      if (curr.kind === "pr" && curr.state === "OPEN" && !curr.reviewThreadsComplete && curr.headRefOid === item.headRefOid) {
+        const known = new Map((item.reviewThreads || []).map(thread => [thread.id, thread]));
+        for (const thread of curr.reviewThreads) known.set(thread.id, thread);
+        curr.reviewThreads = [...known.values()];
+        curr.reviewThreadsVerifiedAt = item.reviewThreadsVerifiedAt || null;
+      }
       const hasPreviousSnapshot = !firstRun && typeof item.state === "string";
+      curr.latestExternalComment=(curr.commentRevisions||[]).filter(c=>c.author && c.author!==normalizeHandle(viewerHandle)).at(-1)||null;
 
       if (hasPreviousSnapshot) {
         const changes = diffTrackedEntry(
@@ -1372,15 +1605,15 @@ async function main() {
         }
       }
 
-      const isTerminal = curr.state === "CLOSED" || curr.state === "MERGED";
-      if (!isTerminal) {
-        nextTracked.push(curr);
-      }
+      nextTracked.push(curr);
     } catch (err) {
       errors.push(
         `${kind.toUpperCase()} #${number}: gh okuma hatası (${sanitizeDisplayField(err?.message ?? String(err), 90)})`,
       );
-      nextTracked.push(item);
+      nextTracked.push(kind === "pr" && item.state === "OPEN" ? {
+        ...item, observationError: sanitizeDisplayField(err?.message ?? String(err), 120),
+        lastAttemptAt: new Date().toISOString(),
+      } : item);
     }
   }
 
@@ -1460,46 +1693,49 @@ async function main() {
     return Number(b.number) - Number(a.number);
   });
 
-  const nextState = {
-    version: 1,
-    updatedAt: new Date().toISOString(),
-    tracked: nextTracked,
-    seenIssues: mergedSeenIssues,
-    activeCandidates: activeCandidates.slice(0, 25),
-    claimedIssues: Array.isArray(existingState?.claimedIssues) ? existingState.claimedIssues : [],
-  };
-  await writeJsonAtomic(opts.stateFile, nextState);
+  return withStateLock(opts.stateFile, async () => {
+    const latest=await readState(opts.stateFile);
+    const nextState=mergeSweep({before:existingState,latest,observed:nextTracked,requested:inputTracked,repo,candidates:activeCandidates,examined:mergedSeenIssues,started});
+    if(!nextState) {
+      const report=await readState(opts.reportFile);
+      process.stdout.write(opts.json?JSON.stringify(report)+"\n":(report?.pingText||"")+"\n");
+      return;
+    }
+    await writeJsonAtomic(opts.stateFile, nextState);
 
-  const pingText = formatSweepPingText({
-    firstRun,
-    deltaEvents,
-    newCandidates: firstRun ? [] : newCandidates,
-    errors,
-    lang: opts.lang,
+    const pingText = formatSweepPingText({
+      firstRun,
+      deltaEvents,
+      newCandidates: firstRun ? [] : newCandidates,
+      errors,
+      lang: opts.lang,
+    });
+
+    const report = {
+      ok: errors.length === 0,
+      capturedAt: new Date().toISOString(),
+      repo,
+      firstRun,
+      shouldNotify: !firstRun && (deltaEvents.length > 0 || newCandidates.length > 0),
+      pingText,
+      deltaEvents,
+      newCandidates,
+      activeCandidates: nextState.activeCandidates,
+      tracked: nextState.tracked,
+      archived:nextState.archived,
+      repairedBindings:bindingRepair.repaired,
+      claimedIssues: nextState.claimedIssues,
+      seenCount: mergedSeenIssues.length,
+      errors,
+    };
+    await writeJsonAtomic(opts.reportFile, report);
+
+    if (opts.json) {
+      process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+      return;
+    }
+    process.stdout.write(`${pingText}\n`);
   });
-
-  const report = {
-    ok: errors.length === 0,
-    capturedAt: new Date().toISOString(),
-    repo,
-    firstRun,
-    shouldNotify: !firstRun && (deltaEvents.length > 0 || newCandidates.length > 0),
-    pingText,
-    deltaEvents,
-    newCandidates,
-    activeCandidates: nextState.activeCandidates,
-    tracked: nextTracked,
-    claimedIssues: nextState.claimedIssues,
-    seenCount: mergedSeenIssues.length,
-    errors,
-  };
-  await writeJsonAtomic(opts.reportFile, report);
-
-  if (opts.json) {
-    process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
-    return;
-  }
-  process.stdout.write(`${pingText}\n`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
