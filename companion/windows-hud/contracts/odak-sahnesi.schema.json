@@ -1,0 +1,201 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://openclaw.ai/schemas/pr-review-radar/odak-sahnesi.v1.schema.json",
+  "title": "PR Review Radar Odak Sahnesi Contracts v1",
+  "description": "Single-source contract between the .NET WPF window broker, offline WebView2 Odak Sahnesi UI, and Node.js Domain/Store sidecar.",
+  "$defs": {
+    "OwnerKind": {
+      "type": "string",
+      "enum": ["unassigned", "local", "robo"]
+    },
+    "DomainId": {
+      "type": "string",
+      "enum": [
+        "intake",
+        "collaboration",
+        "recovery",
+        "verification",
+        "pull_request"
+      ]
+    },
+    "ResponseMode": {
+      "type": "string",
+      "enum": [
+        "free_conversation",
+        "guided_decision",
+        "verification_gate",
+        "draft_approval",
+        "session_recovery",
+        "lifecycle_closure"
+      ]
+    },
+    "ActionId": {
+      "type": "string",
+      "enum": [
+        "claim_and_start_local",
+        "start_robo_work",
+        "stand_down_duplicate",
+        "send_free_turn_message",
+        "resolve_guided_decision",
+        "consult_peer_agent",
+        "inject_consult_note",
+        "transfer_ownership",
+        "resume_paused_owner",
+        "renew_session_budget",
+        "repair_worktree_and_verify",
+        "attach_and_reconcile_turn",
+        "retry_held_desktop_turn",
+        "run_independent_verification",
+        "request_check_fix_from_owner",
+        "narrow_candidate_scope",
+        "collect_external_proof",
+        "publish_new_pr",
+        "push_pr_update",
+        "prepare_ci_approval_request",
+        "resolve_conflict_with_owner",
+        "address_review_feedback",
+        "approve_publications",
+        "archive_and_clean"
+      ]
+    },
+    "AgentOwner": {
+      "type": "object",
+      "required": ["kind", "label", "shortLabel"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "$ref": "#/$defs/OwnerKind" },
+        "provider": { "type": "string" },
+        "targetId": { "type": "string" },
+        "label": { "type": "string", "minLength": 1 },
+        "shortLabel": { "type": "string", "minLength": 1 },
+        "handoffId": { "type": ["string", "null"] },
+        "requestId": { "type": ["string", "null"] },
+        "turnId": { "type": ["string", "null"] },
+        "turnNumber": { "type": ["integer", "null"], "minimum": 0 },
+        "maxTurns": { "type": ["integer", "null"], "minimum": 1 },
+        "worktreePath": { "type": ["string", "null"] },
+        "remoteSessionKey": { "type": ["string", "null"] },
+        "remoteSessionUrl": { "type": ["string", "null"] }
+      }
+    },
+    "PausedOwnerRecord": {
+      "type": "object",
+      "required": ["pausedId", "owner", "pausedAt", "reason"],
+      "additionalProperties": false,
+      "properties": {
+        "pausedId": { "type": "string", "minLength": 1 },
+        "owner": { "$ref": "#/$defs/AgentOwner" },
+        "pausedAt": { "type": "string", "minLength": 1 },
+        "reason": { "type": "string", "minLength": 1 },
+        "lastHeadSha": { "type": ["string", "null"] },
+        "estimatedBytes": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "ContextAttachment": {
+      "type": "object",
+      "required": ["attachmentId", "kind", "sourceLabel", "content", "createdAt"],
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": { "type": "string", "minLength": 1 },
+        "kind": { "type": "string", "enum": ["consult_note", "pr_comment", "ci_summary"] },
+        "sourceLabel": { "type": "string", "minLength": 1 },
+        "consultId": { "type": "string" },
+        "consultTurnNumber": { "type": "integer", "minimum": 1 },
+        "content": { "type": "string", "minLength": 1 },
+        "createdAt": { "type": "string", "minLength": 1 }
+      }
+    },
+    "PrimaryCtaView": {
+      "type": "object",
+      "required": [
+        "actionId",
+        "domainId",
+        "verb",
+        "detail",
+        "rationale",
+        "requiredOwner",
+        "responseMode",
+        "mutatesGitHub"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "actionId": { "$ref": "#/$defs/ActionId" },
+        "domainId": { "$ref": "#/$defs/DomainId" },
+        "verb": { "type": "string", "minLength": 1 },
+        "detail": { "type": "string", "minLength": 1 },
+        "rationale": { "type": "string", "minLength": 1 },
+        "requiredOwner": {
+          "type": "string",
+          "enum": ["unassigned", "local", "robo", "active_owner", "any"]
+        },
+        "responseMode": { "$ref": "#/$defs/ResponseMode" },
+        "mutatesGitHub": { "type": "boolean" },
+        "guardOverrodeProposal": { "type": "boolean" }
+      }
+    },
+    "SecondaryActionView": {
+      "type": "object",
+      "required": ["actionId", "label", "description", "category"],
+      "additionalProperties": false,
+      "properties": {
+        "actionId": { "$ref": "#/$defs/ActionId" },
+        "label": { "type": "string", "minLength": 1 },
+        "description": { "type": "string", "minLength": 1 },
+        "category": { "type": "string", "enum": ["consult", "transfer", "paused", "lifecycle"] },
+        "targetPeerKind": { "$ref": "#/$defs/OwnerKind" },
+        "pausedId": { "type": "string" }
+      }
+    },
+    "IntentMessage": {
+      "type": "object",
+      "required": ["intentId", "caseKey", "actionId"],
+      "additionalProperties": false,
+      "properties": {
+        "intentId": { "type": "string", "minLength": 1 },
+        "caseKey": { "type": "string", "minLength": 1 },
+        "actionId": { "$ref": "#/$defs/ActionId" },
+        "expectedHandoffId": { "type": ["string", "null"] },
+        "expectedTurnId": { "type": ["string", "null"] },
+        "messageText": { "type": "string" },
+        "selectedOptionId": { "type": "string" },
+        "selectedPublicationIds": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "consultId": { "type": "string" },
+        "consultTurnNumber": { "type": "integer", "minimum": 1 },
+        "nextOwner": { "$ref": "#/$defs/AgentOwner" },
+        "pausedId": { "type": "string" },
+        "cleanDisk": { "type": "boolean" }
+      }
+    },
+    "ActionReceipt": {
+      "type": "object",
+      "required": ["ok", "intentId", "caseKey", "actionId", "summary", "updatedAt"],
+      "additionalProperties": false,
+      "properties": {
+        "ok": { "type": "boolean" },
+        "intentId": { "type": "string" },
+        "caseKey": { "type": "string" },
+        "actionId": { "$ref": "#/$defs/ActionId" },
+        "summary": { "type": "string" },
+        "errorCode": { "type": "string" },
+        "sharedFateTargets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["role", "label", "actionTaken"],
+            "properties": {
+              "role": { "type": "string", "enum": ["active_owner", "paused_owner", "consultation"] },
+              "label": { "type": "string" },
+              "path": { "type": ["string", "null"] },
+              "estimatedBytes": { "type": "integer", "minimum": 0 },
+              "actionTaken": { "type": "string", "enum": ["archived", "archived_and_cleaned"] }
+            }
+          }
+        },
+        "updatedAt": { "type": "string" }
+      }
+    }
+  }
+}

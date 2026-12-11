@@ -1,0 +1,188 @@
+import readline from "node:readline";
+import type { Readable, Writable } from "node:stream";
+import type { IntentMessage, WorkCaseView } from "../../contracts/types.ts";
+import { ActionArbitrator } from "../domain/action-arbitrator.ts";
+import { WorkCaseStore } from "../store/work-case-store.ts";
+
+export interface RpcRequest {
+  jsonrpc: "2.0";
+  id?: string | number | null;
+  method: string;
+  params?: Record<string, unknown>;
+}
+
+export interface RpcResponse {
+  jsonrpc: "2.0";
+  id: string | number | null;
+  result?: unknown;
+  error?: { code: number; message: string; data?: { errorCode?: string } };
+}
+
+const ALLOWED_RPC_METHODS: ReadonlySet<string> = new Set([
+  "cases.list",
+  "cases.get",
+  "cases.importLegacy",
+  "intent.dispatch",
+  "ping",
+]);
+
+/**
+ * Allowlisted JSON-RPC 2.0 Core Sidecar Broker for Option C (.NET WPF window <-> Node.js Core).
+ * Unknown RPC methods are dropped/rejected immediately; the WebView2 scene only ever receives
+ * pre-validated `WorkCaseView` projections and submits typed `IntentMessage` requests.
+ */
+export class OdakSahnesiSidecar {
+  readonly store: WorkCaseStore;
+  readonly arbitrator: ActionArbitrator;
+
+  constructor(store: WorkCaseStore, arbitrator = new ActionArbitrator()) {
+    this.store = store;
+    this.arbitrator = arbitrator;
+  }
+
+  async handleRequest(req: RpcRequest): Promise<RpcResponse> {
+    const id = req.id ?? null;
+    if (req.jsonrpc !== "2.0" || !ALLOWED_RPC_METHODS.has(req.method)) {
+      return {
+        jsonrpc: "2.0",
+        id,
+        error: {
+          code: -32601,
+          message: `Method "${String(req.method)}" is not in the sidecar allowlist.`,
+          data: { errorCode: "METHOD_NOT_ALLOWLISTED" },
+        },
+      };
+    }
+
+    try {
+      if (req.method === "ping") {
+        return { jsonrpc: "2.0", id, result: { ok: true } };
+      }
+
+      if (req.method === "cases.list") {
+        const includeArchived = Boolean(req.params?.includeArchived);
+        const views: WorkCaseView[] = this.store
+          .listCases({ includeArchived })
+          .map((c) => this.arbitrator.projectView(c));
+        return { jsonrpc: "2.0", id, result: { cases: views } };
+      }
+
+      if (req.method === "cases.get") {
+        const caseKey = String(req.params?.caseKey ?? "");
+        const found = this.store.getCase(caseKey);
+        if (!found) {
+          return {
+            jsonrpc: "2.0",
+            id,
+            error: {
+              code: -32004,
+              message: `Case "${caseKey}" not found.`,
+              data: { errorCode: "CASE_NOT_FOUND" },
+            },
+          };
+        }
+        return { jsonrpc: "2.0", id, result: { case: this.arbitrator.projectView(found) } };
+      }
+
+      if (req.method === "cases.importLegacy") {
+        const hudRoot = String(req.params?.hudRoot ?? "");
+        if (!hudRoot) {
+          throw Object.assign(new Error("hudRoot is required."), { code: "INVALID_PARAMS" });
+        }
+        const imported = await this.store.importFromLegacyHudRoot(hudRoot);
+        return {
+          jsonrpc: "2.0",
+          id,
+          result: {
+            importedCount: imported.length,
+            cases: imported.map((c) => this.arbitrator.projectView(c)),
+          },
+        };
+      }
+
+      if (req.method === "intent.dispatch") {
+        const intent = req.params?.intent as IntentMessage | undefined;
+        if (!intent || typeof intent.intentId !== "string" || typeof intent.caseKey !== "string") {
+          throw Object.assign(new Error("Valid intent payload is required."), {
+            code: "INVALID_INTENT",
+          });
+        }
+        // Idempotent replay check on intentId
+        const existingReceipt = this.store.getReceipt(intent.intentId);
+        if (existingReceipt) {
+          const current = this.store.getCase(intent.caseKey);
+          return {
+            jsonrpc: "2.0",
+            id,
+            result: {
+              receipt: existingReceipt,
+              case: current ? this.arbitrator.projectView(current) : null,
+              idempotentReplay: true,
+            },
+          };
+        }
+
+        const work = this.store.getCase(intent.caseKey);
+        if (!work) {
+          throw Object.assign(new Error(`Case "${intent.caseKey}" not found.`), {
+            code: "CASE_NOT_FOUND",
+          });
+        }
+        const receipt = this.arbitrator.executeIntent(work, intent);
+        this.store.upsertCase(work);
+        this.store.recordReceipt(receipt);
+        return {
+          jsonrpc: "2.0",
+          id,
+          result: {
+            receipt,
+            case: this.arbitrator.projectView(work),
+            idempotentReplay: false,
+          },
+        };
+      }
+
+      return {
+        jsonrpc: "2.0",
+        id,
+        error: { code: -32601, message: "Unhandled RPC method." },
+      };
+    } catch (err) {
+      const e = err as Error & { code?: string };
+      return {
+        jsonrpc: "2.0",
+        id,
+        error: {
+          code: -32000,
+          message: e.message || "Sidecar execution error",
+          data: { errorCode: e.code ?? "SIDECAR_ERROR" },
+        },
+      };
+    }
+  }
+
+  attachStdio(input: Readable = process.stdin, output: Writable = process.stdout): readline.Interface {
+    const rl = readline.createInterface({ input, crlfDelay: Infinity });
+    rl.on("line", (line) => {
+      const trimmed = line.trim();
+      if (!trimmed) return;
+      let parsed: RpcRequest;
+      try {
+        parsed = JSON.parse(trimmed) as RpcRequest;
+      } catch {
+        output.write(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: null,
+            error: { code: -32700, message: "Invalid JSON-RPC payload." },
+          }) + "\n",
+        );
+        return;
+      }
+      void this.handleRequest(parsed).then((res) => {
+        output.write(JSON.stringify(res) + "\n");
+      });
+    });
+    return rl;
+  }
+}
