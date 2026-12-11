@@ -1,5 +1,5 @@
 import type { JSX } from "preact";
-import { useEffect, useMemo, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type {
   ActionReceipt,
   IntentMessage,
@@ -48,6 +48,7 @@ export function App(): JSX.Element {
 
   // Menus, drawers, and native <dialog> modals
   const [actionsMenuOpen, setActionsMenuOpen] = useState(false);
+  const actionsMenuRef = useRef<HTMLDivElement | null>(null);
   const [consultOpen, setConsultOpen] = useState(false);
   const [transferModalOpen, setTransferModalOpen] = useState(false);
   const [pausedModalOpen, setPausedModalOpen] = useState(false);
@@ -59,6 +60,24 @@ export function App(): JSX.Element {
   const [fixDraftByCase, setFixDraftByCase] = useState<Record<string, string>>({});
   const [freeChatByCase, setFreeChatByCase] = useState<Record<string, string>>({});
   const [cleanDiskChecked, setCleanDiskChecked] = useState(true);
+
+  useEffect(() => {
+    if (!actionsMenuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setActionsMenuOpen(false);
+    };
+    const onPointerDown = (e: MouseEvent) => {
+      if (actionsMenuRef.current && !actionsMenuRef.current.contains(e.target as Node)) {
+        setActionsMenuOpen(false);
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("mousedown", onPointerDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("mousedown", onPointerDown);
+    };
+  }, [actionsMenuOpen]);
 
   useEffect(() => {
     const onResize = () => {
@@ -487,7 +506,7 @@ export function App(): JSX.Element {
 
                 {/* Secondary Actions Menu (`İşlemler ▾` — sole entry point for Consult & Transfer!) */}
                 {!activeCase.archived ? (
-                  <div className="actions-menu-wrap">
+                  <div ref={actionsMenuRef} className="actions-menu-wrap">
                     <button
                       type="button"
                       className="btn-ghost"

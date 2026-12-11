@@ -282,7 +282,36 @@ export class ActionArbitrator {
     const mode = primary?.responseMode ?? "free_conversation";
     const supportsInlineFreeChat = !work.archived && !work.ownership.isUnassigned();
 
-    const scrubbedPubs: PublicationDraftSpec[] | undefined = proposal?.publications?.map((pub) => {
+    const rawPubs: PublicationDraftSpec[] | undefined =
+      proposal?.publications && proposal.publications.length > 0
+        ? proposal.publications
+        : primary?.actionId === "push_pr_update" && work.prFacts.binding
+          ? [
+              {
+                id: `auto_push_${work.prFacts.binding.number}`,
+                kind: "pr_push",
+                target: `${work.identity.repo}#${work.prFacts.binding.number} (${work.prFacts.binding.branch ?? "PR dalı"})`,
+                body: `Doğrulanmış aday \`${(work.gitFacts.candidateSha ?? "").slice(0, 8)}\` mevcut **PR #${work.prFacts.binding.number}** dalına fast-forward push ile gönderilecek (yeni PR açılmaz).`,
+                selected: true,
+                scrubClean: true,
+                scrubIssues: [],
+              },
+            ]
+          : primary?.actionId === "publish_new_pr" && work.gitFacts.candidateSha
+            ? [
+                {
+                  id: `auto_new_pr_${work.identity.number}`,
+                  kind: "new_pr",
+                  target: `${work.identity.repo} (ref: #${work.identity.number})`,
+                  body: `### ${work.identity.title}\n\n## Evidence\n- Candidate commit: \`${work.gitFacts.candidateSha.slice(0, 8)}\`\n- Fixes #${work.identity.number}`,
+                  selected: true,
+                  scrubClean: true,
+                  scrubIssues: [],
+                },
+              ]
+            : undefined;
+
+    const scrubbedPubs: PublicationDraftSpec[] | undefined = rawPubs?.map((pub) => {
       const scrub = scrubPublicationText(pub.body);
       return {
         ...pub,
@@ -773,6 +802,37 @@ export class ActionArbitrator {
         caseKey: work.identity.caseKey,
         actionId: intent.actionId,
         summary: `Aynı oturum bağlamı korunarak +${restored} tur bütçesi tanımlandı.`,
+        updatedAt: now,
+      };
+    }
+
+    if (
+      intent.actionId === "request_check_fix_from_owner" ||
+      intent.actionId === "narrow_candidate_scope" ||
+      intent.actionId === "resolve_conflict_with_owner" ||
+      intent.actionId === "address_review_feedback"
+    ) {
+      const body =
+        (intent.messageText ?? "").trim() ||
+        `${intent.actionId} görevi ${work.ownership.activeOwner.shortLabel} oturumuna iletildi.`;
+      const nextTurnNum = (work.ownership.activeOwner.turnNumber ?? 0) + 1;
+      work.ownership.activeOwner.turnNumber = nextTurnNum;
+      work.appendTurn({
+        turnId: `task_${intent.intentId}`,
+        handoffId: work.ownership.activeOwner.handoffId ?? "handoff_active",
+        turnNumber: nextTurnNum,
+        speaker: "user",
+        ownerKind: work.ownership.activeOwner.kind,
+        ownerLabel: `Operatör → ${work.ownership.activeOwner.shortLabel}`,
+        markdownReply: body,
+        createdAt: now,
+      });
+      return {
+        ok: true,
+        intentId: intent.intentId,
+        caseKey: work.identity.caseKey,
+        actionId: intent.actionId,
+        summary: `Yönerge yalnızca aktif sahibe (${work.ownership.activeOwner.shortLabel}) kaydedildi (Tur #${nextTurnNum}).`,
         updatedAt: now,
       };
     }
