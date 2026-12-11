@@ -456,6 +456,17 @@ export class ActionArbitrator {
           code: "INVALID_INTENT",
         });
       }
+      if (intent.messageText === "detach") {
+        work.detachConsultationNote(intent.consultId, intent.consultTurnNumber, now);
+        return {
+          ok: true,
+          intentId: intent.intentId,
+          caseKey: work.identity.caseKey,
+          actionId: intent.actionId,
+          summary: `Danışma Tur #${intent.consultTurnNumber} bağlam eki kaldırıldı.`,
+          updatedAt: now,
+        };
+      }
       const chip = work.attachConsultationNote(intent.consultId, intent.consultTurnNumber, now);
       return {
         ok: true,

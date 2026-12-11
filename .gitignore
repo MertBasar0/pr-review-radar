@@ -8,3 +8,5 @@ companion/windows-hud/*.pdb
 companion/windows-hud/*.png
 companion/windows-hud/launcher/bin/
 companion/windows-hud/launcher/obj/
+companion/windows-hud/desktop/bin/
+companion/windows-hud/desktop/obj/

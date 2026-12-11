@@ -1,0 +1,120 @@
+<Window
+    x:Class="PrReviewRadar.OdakSahnesi.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
+    Title="PR Review Radar · Odak Sahnesi"
+    Width="440"
+    Height="840"
+    MinWidth="380"
+    MinHeight="520"
+    Background="#F4F6F9"
+    WindowStyle="None"
+    ResizeMode="CanResize">
+
+    <WindowChrome.WindowChrome>
+        <WindowChrome
+            CaptionHeight="0"
+            CornerRadius="10"
+            GlassFrameThickness="1"
+            ResizeBorderThickness="6" />
+    </WindowChrome.WindowChrome>
+
+    <Border BorderBrush="#ACB4C4" BorderThickness="1">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="36" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <!-- Native 36 DIP Title Bar (Window Ergonomics Owned by WPF) -->
+            <Border
+                Grid.Row="0"
+                Background="#EBEDF2"
+                BorderBrush="#D2D7E2"
+                BorderThickness="0,0,0,1"
+                MouseLeftButtonDown="OnTitleBarMouseLeftButtonDown">
+                <Grid Margin="10,0,6,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock
+                            Text="PR Radar · Odak Sahnesi"
+                            FontFamily="Segoe UI Variable Text, Segoe UI"
+                            FontSize="12.5"
+                            FontWeight="SemiBold"
+                            Foreground="#14181F"
+                            VerticalAlignment="Center" />
+                        <Border
+                            Margin="8,0,0,0"
+                            Padding="6,1"
+                            CornerRadius="4"
+                            Background="#FFFFFF"
+                            BorderBrush="#D2D7E2"
+                            BorderThickness="1"
+                            VerticalAlignment="Center">
+                            <TextBlock
+                                x:Name="ModeBadgeText"
+                                Text="440 DIP"
+                                FontFamily="Cascadia Mono, Consolas"
+                                FontSize="11"
+                                Foreground="#464F5E" />
+                        </Border>
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button
+                            x:Name="TopmostButton"
+                            Content="Üstte"
+                            ToolTip="Her Zaman Üstte (Topmost)"
+                            Padding="7,3"
+                            Margin="0,0,4,0"
+                            FontSize="11.5"
+                            Background="#ECF1FD"
+                            BorderBrush="#2146C7"
+                            Foreground="#14181F"
+                            Click="OnTopmostButtonClick" />
+                        <Button
+                            x:Name="LayoutToggleButton"
+                            Content="440 ↔ 1160"
+                            ToolTip="Kompakt (440 DIP) ve Geniş Stüdyo (1160 DIP) arasında geçiş yap"
+                            Padding="7,3"
+                            Margin="0,0,4,0"
+                            FontSize="11.5"
+                            Background="#FFFFFF"
+                            BorderBrush="#ACB4C4"
+                            Foreground="#14181F"
+                            Click="OnLayoutToggleButtonClick" />
+                        <Button
+                            Content="—"
+                            ToolTip="Sistem tepsisine küçült"
+                            Width="28"
+                            Padding="0,3"
+                            Margin="0,0,4,0"
+                            FontSize="11.5"
+                            Background="#FFFFFF"
+                            BorderBrush="#ACB4C4"
+                            Foreground="#14181F"
+                            Click="OnMinimizeToTrayClick" />
+                        <Button
+                            Content="✕"
+                            ToolTip="Kapat"
+                            Width="28"
+                            Padding="0,3"
+                            FontSize="11.5"
+                            Background="#FFFFFF"
+                            BorderBrush="#ACB4C4"
+                            Foreground="#14181F"
+                            Click="OnCloseButtonClick" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- Offline WebView2 Odak Sahnesi (`https://hud.local/index.html`) -->
+            <wv2:WebView2 x:Name="SceneWebView" Grid.Row="1" DefaultBackgroundColor="#F4F6F9" />
+        </Grid>
+    </Border>
+</Window>

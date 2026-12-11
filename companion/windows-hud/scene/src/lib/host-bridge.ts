@@ -1,0 +1,245 @@
+import type { ActionReceipt, IntentMessage, WorkCaseView } from "../../../contracts/types.ts";
+import { ActionArbitrator } from "../../../core/domain/action-arbitrator.ts";
+import type { WorkCase } from "../../../core/domain/work-case.ts";
+import { buildEmpiricalDemoCases } from "../../../core/store/demo-seed.ts";
+
+export type LayoutMode = "compact" | "wide";
+
+export interface HostStatePayload {
+  cases: WorkCaseView[];
+  selectedCaseKey?: string | null;
+  layoutMode?: LayoutMode;
+  windowWidthDip?: number;
+  topmost?: boolean;
+  highContrast?: boolean;
+  sidecarHealthy?: boolean;
+  includeArchived?: boolean;
+  lastReceipt?: ActionReceipt | null;
+  lastError?: string | null;
+}
+
+export type SceneToHostEnvelope =
+  | { type: "scene.ready"; includeArchived?: boolean }
+  | { type: "cases.refresh"; includeArchived?: boolean }
+  | { type: "cases.select"; caseKey: string }
+  | { type: "intent.dispatch"; intent: IntentMessage }
+  | { type: "window.setLayoutMode"; mode: LayoutMode | "toggle" }
+  | { type: "window.setTopmost"; topmost: boolean }
+  | { type: "window.minimizeToTray" }
+  | { type: "clipboard.writeText"; text: string; label?: string };
+
+export type HostToSceneEnvelope =
+  | { type: "host.state"; payload: HostStatePayload }
+  | {
+      type: "host.windowMetrics";
+      payload: {
+        layoutMode: LayoutMode;
+        windowWidthDip: number;
+        topmost: boolean;
+        highContrast: boolean;
+      };
+    }
+  | {
+      type: "host.intentResult";
+      payload: {
+        ok: boolean;
+        receipt?: ActionReceipt;
+        updatedCase?: WorkCaseView | null;
+        idempotentReplay?: boolean;
+        error?: string;
+        errorCode?: string;
+      };
+    };
+
+interface WebView2Bridge {
+  postMessage: (message: string) => void;
+  addEventListener: (
+    type: "message",
+    listener: (event: MessageEvent<unknown>) => void,
+  ) => void;
+  removeEventListener: (
+    type: "message",
+    listener: (event: MessageEvent<unknown>) => void,
+  ) => void;
+}
+
+declare global {
+  interface Window {
+    chrome?: {
+      webview?: WebView2Bridge;
+    };
+  }
+}
+
+export interface HostBridgeClient {
+  readonly isNativeHost: boolean;
+  send: (msg: SceneToHostEnvelope) => void;
+  subscribe: (handler: (msg: HostToSceneEnvelope) => void) => () => void;
+}
+
+/**
+ * Option C Typed Scene <-> WPF Host Message Client.
+ * - Inside WPF WebView2 (`window.chrome?.webview` present): strictly posts allowlisted JSON intents
+ *   to the C# `MessageBroker` and receives `WorkCaseView` projections from the Node sidecar.
+ * - Standalone browser preview (`window.chrome?.webview` absent): runs an isolated in-memory demo
+ *   using the 5 canonical empirical cases so `F2` can also be inspected standalone offline.
+ */
+export function createHostBridgeClient(): HostBridgeClient {
+  const webview = typeof window !== "undefined" ? window.chrome?.webview : undefined;
+
+  if (webview) {
+    return {
+      isNativeHost: true,
+      send(msg: SceneToHostEnvelope) {
+        webview.postMessage(JSON.stringify(msg));
+      },
+      subscribe(handler: (msg: HostToSceneEnvelope) => void) {
+        const listener = (event: MessageEvent<unknown>) => {
+          try {
+            const parsed =
+              typeof event.data === "string"
+                ? (JSON.parse(event.data) as HostToSceneEnvelope)
+                : (event.data as HostToSceneEnvelope);
+            if (parsed && typeof parsed.type === "string") {
+              handler(parsed);
+            }
+          } catch {
+            // Ignore malformed host message.
+          }
+        };
+        webview.addEventListener("message", listener);
+        return () => webview.removeEventListener("message", listener);
+      },
+    };
+  }
+
+  // Standalone offline browser preview fallback (never active inside WPF WebView2)
+  const arbitrator = new ActionArbitrator();
+  const demoMap = new Map<string, WorkCase>(
+    buildEmpiricalDemoCases().map((c) => [c.identity.caseKey, c]),
+  );
+  let includeArchived = false;
+  let layoutMode: LayoutMode =
+    typeof window !== "undefined" && window.innerWidth < 760 ? "compact" : "wide";
+  let topmost = true;
+  const listeners = new Set<(msg: HostToSceneEnvelope) => void>();
+
+  const emit = (msg: HostToSceneEnvelope) => {
+    for (const fn of listeners) fn(msg);
+  };
+
+  const projectAll = (): WorkCaseView[] =>
+    [...demoMap.values()]
+      .filter((c) => includeArchived || !c.archived)
+      .map((c) => arbitrator.projectView(c));
+
+  return {
+    isNativeHost: false,
+    send(msg: SceneToHostEnvelope) {
+      if (msg.type === "scene.ready" || msg.type === "cases.refresh") {
+        if (typeof msg.includeArchived === "boolean") {
+          includeArchived = msg.includeArchived;
+        }
+        queueMicrotask(() =>
+          emit({
+            type: "host.state",
+            payload: {
+              cases: projectAll(),
+              layoutMode,
+              windowWidthDip: typeof window !== "undefined" ? window.innerWidth : 1160,
+              topmost,
+              highContrast: false,
+              sidecarHealthy: true,
+              includeArchived,
+            },
+          }),
+        );
+        return;
+      }
+
+      if (msg.type === "window.setLayoutMode") {
+        layoutMode =
+          msg.mode === "toggle" ? (layoutMode === "compact" ? "wide" : "compact") : msg.mode;
+        emit({
+          type: "host.windowMetrics",
+          payload: {
+            layoutMode,
+            windowWidthDip: layoutMode === "compact" ? 440 : 1160,
+            topmost,
+            highContrast: false,
+          },
+        });
+        return;
+      }
+
+      if (msg.type === "window.setTopmost") {
+        topmost = msg.topmost;
+        emit({
+          type: "host.windowMetrics",
+          payload: {
+            layoutMode,
+            windowWidthDip: layoutMode === "compact" ? 440 : 1160,
+            topmost,
+            highContrast: false,
+          },
+        });
+        return;
+      }
+
+      if (msg.type === "clipboard.writeText") {
+        void navigator.clipboard?.writeText(msg.text).catch(() => undefined);
+        return;
+      }
+
+      if (msg.type === "intent.dispatch") {
+        const work = demoMap.get(msg.intent.caseKey);
+        if (!work) {
+          emit({
+            type: "host.intentResult",
+            payload: { ok: false, error: "Vaka bulunamadı.", errorCode: "CASE_NOT_FOUND" },
+          });
+          return;
+        }
+        try {
+          const receipt = arbitrator.executeIntent(work, msg.intent);
+          emit({
+            type: "host.intentResult",
+            payload: {
+              ok: true,
+              receipt,
+              updatedCase: arbitrator.projectView(work),
+              idempotentReplay: false,
+            },
+          });
+          emit({
+            type: "host.state",
+            payload: {
+              cases: projectAll(),
+              layoutMode,
+              topmost,
+              sidecarHealthy: true,
+              includeArchived,
+              lastReceipt: receipt,
+            },
+          });
+        } catch (err) {
+          const e = err as Error & { code?: string };
+          emit({
+            type: "host.intentResult",
+            payload: {
+              ok: false,
+              error: e.message,
+              errorCode: e.code ?? "INTENT_FAILED",
+            },
+          });
+        }
+      }
+    },
+    subscribe(handler: (msg: HostToSceneEnvelope) => void) {
+      listeners.add(handler);
+      return () => {
+        listeners.delete(handler);
+      };
+    },
+  };
+}

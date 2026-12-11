@@ -5,5 +5,6 @@ export * from "./domain/domains.ts";
 export * from "./domain/ownership-state.ts";
 export * from "./domain/work-case.ts";
 export * from "./rpc/sidecar-server.ts";
+export * from "./store/demo-seed.ts";
 export * from "./store/legacy-state-reader.ts";
 export * from "./store/work-case-store.ts";

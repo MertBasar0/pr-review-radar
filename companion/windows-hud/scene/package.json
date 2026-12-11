@@ -1,0 +1,19 @@
+{
+  "name": "@openclaw/pr-radar-odak-sahnesi",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "markdown-it": "^14.1.0",
+    "preact": "^10.26.4"
+  },
+  "devDependencies": {
+    "@types/markdown-it": "^14.1.2",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.0"
+  }
+}

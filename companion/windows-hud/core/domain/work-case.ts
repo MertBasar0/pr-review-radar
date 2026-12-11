@@ -156,6 +156,22 @@ export class WorkCase {
     return chip;
   }
 
+  detachConsultationNote(consultId: string, turnNumber: number, now = new Date().toISOString()): boolean {
+    const attachmentId = `ctx_${consultId}_t${turnNumber}`;
+    const before = this.contextAttachments.length;
+    this.contextAttachments = this.contextAttachments.filter((c) => c.attachmentId !== attachmentId);
+    const thread = this.ownership.consultations.get(consultId);
+    const turn = thread?.turns.find((t) => t.turnNumber === turnNumber);
+    if (turn) {
+      turn.injectedToActiveOwner = false;
+    }
+    if (this.contextAttachments.length !== before) {
+      this.updatedAt = now;
+      return true;
+    }
+    return false;
+  }
+
   consumeContextAttachments(): ContextAttachment[] {
     const attached = [...this.contextAttachments];
     this.contextAttachments = [];

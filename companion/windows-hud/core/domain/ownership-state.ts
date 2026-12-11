@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import type {
   AgentOwner,
   CleanupTarget,
@@ -8,6 +7,8 @@ import type {
   OwnerConstraint,
   PausedOwnerRecord,
 } from "../../contracts/types.ts";
+
+const nextUuid = (): string => globalThis.crypto.randomUUID();
 
 export function createUnassignedOwner(): AgentOwner {
   return {
@@ -132,7 +133,7 @@ export class OwnershipState {
     );
     if (existing) return existing;
 
-    const consultId = params.consultId ?? `consult_${randomUUID()}`;
+    const consultId = params.consultId ?? `consult_${nextUuid()}`;
     const thread: ConsultationThread = {
       consultId,
       peerKind,
@@ -248,7 +249,7 @@ export class OwnershipState {
     let pausedRecord: PausedOwnerRecord | null = null;
     if (this.activeOwner.kind !== "unassigned") {
       pausedRecord = {
-        pausedId: `paused_${this.activeOwner.kind}_${this.activeOwner.handoffId ?? randomUUID().slice(0, 8)}`,
+        pausedId: `paused_${this.activeOwner.kind}_${this.activeOwner.handoffId ?? nextUuid().slice(0, 8)}`,
         owner: { ...this.activeOwner },
         pausedAt: now,
         reason: opts.reason,
@@ -292,7 +293,7 @@ export class OwnershipState {
     const now = opts.now ?? new Date().toISOString();
     if (this.activeOwner.kind !== "unassigned") {
       this.pausedOwners.unshift({
-        pausedId: `paused_${this.activeOwner.kind}_${this.activeOwner.handoffId ?? randomUUID().slice(0, 8)}`,
+        pausedId: `paused_${this.activeOwner.kind}_${this.activeOwner.handoffId ?? nextUuid().slice(0, 8)}`,
         owner: { ...this.activeOwner },
         pausedAt: now,
         reason: opts.reason ?? "Önceki askıdaki oturuma geri dönüldüğü için askıya alındı.",
