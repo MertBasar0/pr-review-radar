@@ -116,6 +116,29 @@ export class VerificationDomain extends WorkDomain {
   }
 }
 
+export class ExternalReviewDomain extends WorkDomain {
+  readonly domainId: DomainId = "external_review";
+  readonly label = "İncelediğim PR (Salt-Okunur Takip)";
+  readonly precedence = 75;
+
+  isApplicable(work: WorkCase): boolean {
+    return !work.archived && work.identity.caseRole === "reviewed_pr";
+  }
+
+  candidateActionIds(): readonly ActionId[] {
+    return ["inspect_reviewed_pr_updates", "draft_reviewer_verdict", "approve_publications"];
+  }
+
+  mandatoryGuardActionId(work: WorkCase): ActionId | null {
+    if (work.archived || work.identity.caseRole !== "reviewed_pr") return null;
+    const proposed = work.latestAgentTurn()?.nextActionProposal?.actionId;
+    if (proposed === "approve_publications" || proposed === "draft_reviewer_verdict") {
+      return proposed;
+    }
+    return "inspect_reviewed_pr_updates";
+  }
+}
+
 export class IntakeDomain extends WorkDomain {
   readonly domainId: DomainId = "intake";
   readonly label = "Keşif & Aday Kararı";
@@ -210,6 +233,7 @@ export function createOrderedDomains(): readonly WorkDomain[] {
   return [
     new RecoveryDomain(),
     new VerificationDomain(),
+    new ExternalReviewDomain(),
     new IntakeDomain(),
     new PullRequestDomain(),
     new CollaborationDomain(),

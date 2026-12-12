@@ -557,3 +557,75 @@ test("F1 Invariant 5 (Publication Scrubber & Allowlisted Sidecar JSON-RPC Broker
 
   store.close();
 });
+
+test("F1 Invariant 6 (ExternalReviewDomain): third-party reviewed PRs block branch mutations and run dedicated reviewer flow", () => {
+  const arbitrator = new ActionArbitrator();
+  const reviewedPr = new WorkCase({
+    repo: "openclaw/openclaw",
+    number: 207143,
+    originKind: "pull_request",
+    caseRole: "reviewed_pr",
+    prAuthor: "Tosko4",
+    title: "fix: load MCP tools their server marks as always-load",
+    gitFacts: {
+      candidateSha: "9999999999999999999999999999999999999999",
+    },
+    prFacts: {
+      binding: {
+        number: 207143,
+        url: "https://github.com/openclaw/openclaw/pull/207143",
+        branch: "fix/mcp-always-load",
+        base: "main",
+        fork: "Tosko4/openclaw",
+        author: "Tosko4",
+      },
+      state: "open",
+      headSha: "7c41f02a889900112233445566778899aabbccdd",
+      mergeState: "DIRTY",
+    },
+  });
+
+  const view = arbitrator.projectView(reviewedPr);
+  assert.equal(view.activeDomain, "external_review");
+  assert.equal(view.primaryAction?.actionId, "inspect_reviewed_pr_updates");
+  assert.equal(view.responseStage.mode, "guided_decision");
+  assert.equal(view.responseStage.options?.length, 3);
+
+  // Author branch-mutating actions MUST be completely locked out on someone else's PR!
+  for (const forbidden of [
+    "push_pr_update",
+    "publish_new_pr",
+    "resolve_conflict_with_owner",
+    "claim_and_start_local",
+    "start_robo_work",
+  ] as const) {
+    assert.equal(
+      view.legalActionIds.includes(forbidden),
+      false,
+      `Forbidden author action "${forbidden}" leaked onto reviewed_pr`,
+    );
+    assert.throws(
+      () =>
+        arbitrator.executeIntent(reviewedPr, {
+          intentId: `forbid_${forbidden}`,
+          caseKey: reviewedPr.identity.caseKey,
+          actionId: forbidden,
+        }),
+      { code: "ILLEGAL_ACTION_FOR_STATE" },
+    );
+  }
+
+  // Selecting `prepare_review_comment` transitions cleanly to comment-only `draft_approval`
+  const draftReceipt = arbitrator.executeIntent(reviewedPr, {
+    intentId: "int_rev_comment_1",
+    caseKey: reviewedPr.identity.caseKey,
+    actionId: "inspect_reviewed_pr_updates",
+    selectedOptionId: "prepare_review_comment",
+  });
+  assert.equal(draftReceipt.ok, true);
+
+  const afterDraftView = arbitrator.projectView(reviewedPr);
+  assert.equal(afterDraftView.responseStage.mode, "draft_approval");
+  assert.equal(afterDraftView.responseStage.publications?.length, 1);
+  assert.equal(afterDraftView.responseStage.publications?.[0]?.kind, "pr_comment");
+});

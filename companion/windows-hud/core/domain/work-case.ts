@@ -2,6 +2,7 @@ import type {
   AgentOwner,
   AssistantTurnEnvelope,
   BridgeSessionFacts,
+  CaseRole,
   ContextAttachment,
   GitWorkspaceFacts,
   PullRequestFacts,
@@ -97,6 +98,8 @@ export class WorkCase {
     repo: string;
     number: number;
     originKind?: "issue" | "pull_request";
+    caseRole?: CaseRole;
+    prAuthor?: string | null;
     title: string;
     url?: string;
     ownership?: OwnershipState | Partial<OwnershipSnapshot>;
@@ -110,11 +113,16 @@ export class WorkCase {
     updatedAt?: string;
   }) {
     const caseKey = canonicalCaseKey(init.repo, init.number);
+    const originKind = init.originKind ?? "issue";
+    const defaultRole: CaseRole =
+      init.caseRole ?? (originKind === "pull_request" ? "authored_pr" : "issue_work");
     this.identity = {
       caseKey,
       repo: init.repo.trim().toLowerCase(),
       number: init.number,
-      originKind: init.originKind ?? "issue",
+      originKind,
+      caseRole: defaultRole,
+      prAuthor: init.prAuthor ?? init.prFacts?.binding?.author ?? null,
       title: init.title,
       ...(init.url ? { url: init.url } : {}),
     };
@@ -290,6 +298,8 @@ export class WorkCase {
       repo: snap.identity.repo,
       number: snap.identity.number,
       originKind: snap.identity.originKind,
+      caseRole: snap.identity.caseRole,
+      prAuthor: snap.identity.prAuthor,
       title: snap.identity.title,
       url: snap.identity.url,
       ownership: snap.ownership,

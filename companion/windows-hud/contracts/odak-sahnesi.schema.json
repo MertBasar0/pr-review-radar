@@ -15,7 +15,17 @@
         "collaboration",
         "recovery",
         "verification",
-        "pull_request"
+        "pull_request",
+        "external_review"
+      ]
+    },
+    "CaseRole": {
+      "type": "string",
+      "enum": [
+        "authored_pr",
+        "coauthored_pr",
+        "reviewed_pr",
+        "issue_work"
       ]
     },
     "ResponseMode": {
@@ -55,7 +65,10 @@
         "resolve_conflict_with_owner",
         "address_review_feedback",
         "approve_publications",
-        "archive_and_clean"
+        "archive_and_clean",
+        "inspect_reviewed_pr_updates",
+        "draft_reviewer_verdict",
+        "dismiss_reviewed_pr"
       ]
     },
     "AgentOwner": {

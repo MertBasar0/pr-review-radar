@@ -24,6 +24,30 @@ export interface ArbitratedTurnResolution {
   responseStage: ResponseStagePayload;
 }
 
+function defaultExternalReviewOptions(prNumber: number, prAuthor: string | null | undefined): DecisionOptionSpec[] {
+  const handle = prAuthor ? `@${prAuthor}` : "PR yazarı";
+  return [
+    {
+      id: "audit_latest_commits",
+      badge: "Salt-Okunur Doğrulama",
+      title: `${handle} Tarafından İtilen Son Commit ve Diff'i İncelet`,
+      effect: "Yerel ajan PR dalını salt-okunur kontrol eder; önceki review bulgularınızın kapanıp kapanmadığını raporlar (dala push yapılmaz).",
+    },
+    {
+      id: "prepare_review_comment",
+      badge: "Yorum / LGTM",
+      title: `PR #${prNumber} İçin İnceleme Yanıtı veya LGTM Taslağı Hazırla`,
+      effect: "Doğrudan onaylı taslak sahnesine geçer; düzenleyip onayladığınız inceleme notu kuyruğa alınır.",
+    },
+    {
+      id: "dismiss_review_watch",
+      badge: "Takibi Bitir",
+      title: "İnceleme Takibinden Çıkar ve Arşivle",
+      effect: "Bu üçüncü taraf PR için ek aksiyon gerekmiyorsa inceleme radarından sakin şekilde kaldırır.",
+    },
+  ];
+}
+
 function defaultDuplicateOptions(duplicatePrNumber: number): DecisionOptionSpec[] {
   return [
     {
@@ -176,6 +200,8 @@ export class ActionArbitrator {
       "renew_session_budget",
       "narrow_candidate_scope",
       "request_check_fix_from_owner",
+      "inspect_reviewed_pr_updates",
+      "draft_reviewer_verdict",
       "stand_down_duplicate",
       "claim_and_start_local",
       "resolve_conflict_with_owner",
@@ -198,6 +224,32 @@ export class ActionArbitrator {
   private buildSecondaryActions(work: WorkCase): SecondaryActionView[] {
     const items: SecondaryActionView[] = [];
     if (work.archived) return items;
+
+    if (work.identity.caseRole === "reviewed_pr") {
+      const peerKind = work.ownership.activeOwner.kind === "robo" ? "local" : "robo";
+      items.push(
+        {
+          actionId: "consult_peer_agent",
+          label: peerKind === "robo" ? "Robo'ya danış (inceleme)" : "Yerel ajana danış (inceleme)",
+          description: "Üçüncü taraf PR üzerinde sahiplik almadan salt-okunur ikinci görüş alır.",
+          category: "consult",
+          targetPeerKind: peerKind,
+        },
+        {
+          actionId: "draft_reviewer_verdict",
+          label: "İnceleme yorumu / LGTM taslağı aç",
+          description: "Dala push yapmadan yalnızca inceleyici yorumu veya LGTM taslağı hazırlar.",
+          category: "lifecycle",
+        },
+        {
+          actionId: "dismiss_reviewed_pr",
+          label: "İnceleme takibinden çıkar (Arşivle)",
+          description: "Sadece review bıraktığınız bu PR'ı aktif takip şeridinden arşive taşır.",
+          category: "lifecycle",
+        },
+      );
+      return items;
+    }
 
     const ownerKind = work.ownership.activeOwner.kind;
     if (ownerKind === "local") {
@@ -309,6 +361,18 @@ export class ActionArbitrator {
                   scrubIssues: [],
                 },
               ]
+          : primary?.actionId === "draft_reviewer_verdict"
+            ? [
+                {
+                  id: `review_verdict_${work.prFacts.binding?.number ?? work.identity.number}`,
+                  kind: "pr_comment",
+                  target: `${work.identity.repo}#${work.prFacts.binding?.number ?? work.identity.number} (@${work.identity.prAuthor ?? "author"})`,
+                  body: `Thanks for the update on #${work.prFacts.binding?.number ?? work.identity.number} — re-checked the latest head${work.prFacts.headSha ? ` (\`${work.prFacts.headSha.slice(0, 8)}\`)` : ""} and the previous review points look addressed. LGTM from my side.`,
+                  selected: true,
+                  scrubClean: true,
+                  scrubIssues: [],
+                },
+              ]
             : undefined;
 
     const scrubbedPubs: PublicationDraftSpec[] | undefined = rawPubs?.map((pub) => {
@@ -324,7 +388,12 @@ export class ActionArbitrator {
       proposal?.options ??
       (primary?.actionId === "stand_down_duplicate" && work.bridgeFacts.duplicateThirdPartyPrNumber
         ? defaultDuplicateOptions(work.bridgeFacts.duplicateThirdPartyPrNumber)
-        : undefined);
+        : primary?.actionId === "inspect_reviewed_pr_updates"
+          ? defaultExternalReviewOptions(
+              work.prFacts.binding?.number ?? work.identity.number,
+              work.identity.prAuthor,
+            )
+          : undefined);
 
     return {
       mode,
@@ -720,6 +789,122 @@ export class ActionArbitrator {
         caseKey: work.identity.caseKey,
         actionId: intent.actionId,
         summary: `İş ${roboOwner.shortLabel} sahipliğinde başlatıldı.`,
+        updatedAt: now,
+      };
+    }
+
+    if (intent.actionId === "dismiss_reviewed_pr") {
+      const sharedFateTargets = work.archiveAndClean({
+        cleanDisk: Boolean(intent.cleanDisk),
+        now,
+      });
+      return {
+        ok: true,
+        intentId: intent.intentId,
+        caseKey: work.identity.caseKey,
+        actionId: intent.actionId,
+        summary: `İncelediğiniz PR (#${work.identity.number}) takip şeridinden arşivlendi.`,
+        sharedFateTargets,
+        updatedAt: now,
+      };
+    }
+
+    if (intent.actionId === "draft_reviewer_verdict") {
+      work.appendTurn({
+        turnId: `rev_draft_${intent.intentId}`,
+        handoffId: work.ownership.activeOwner.handoffId ?? "handoff_reviewer",
+        turnNumber: (work.ownership.activeOwner.turnNumber ?? 0) + 1,
+        speaker: "agent",
+        ownerKind: work.ownership.activeOwner.kind,
+        ownerLabel: "İnceleyici Taslak Hazırlayıcı",
+        markdownReply: `**@${work.identity.prAuthor ?? "yazar"}** tarafından açılan **PR #${work.prFacts.binding?.number ?? work.identity.number}** için inceleme yanıtı taslağı hazırlandı (dala push kapalıdır).`,
+        nextActionProposal: {
+          actionId: "approve_publications",
+          verb: "İnceleme yorumunu onayla",
+          detail: `PR #${work.prFacts.binding?.number ?? work.identity.number} (@${work.identity.prAuthor ?? "yazar"}) · Salt yorum`,
+          rationale: "Üçüncü taraf PR dalına dokunulmaz; yalnızca onayladığınız inceleme yorumu yayınlanır.",
+          responseMode: "draft_approval",
+          publications: [
+            {
+              id: `pub_rev_${work.identity.number}`,
+              kind: "pr_comment",
+              target: `${work.identity.repo}#${work.prFacts.binding?.number ?? work.identity.number}`,
+              body:
+                intent.messageText?.trim() ||
+                `Re-checked the latest changes on #${work.prFacts.binding?.number ?? work.identity.number}${work.prFacts.headSha ? ` (\`${work.prFacts.headSha.slice(0, 8)}\`)` : ""} — my earlier review notes look resolved. Thanks!`,
+              selected: true,
+              scrubClean: true,
+              scrubIssues: [],
+            },
+          ],
+        },
+        createdAt: now,
+      });
+      return {
+        ok: true,
+        intentId: intent.intentId,
+        caseKey: work.identity.caseKey,
+        actionId: intent.actionId,
+        summary: `PR #${work.identity.number} için salt-okunur inceleme yorumu taslağı hazırlandı.`,
+        updatedAt: now,
+      };
+    }
+
+    if (intent.actionId === "inspect_reviewed_pr_updates") {
+      const opt = intent.selectedOptionId ?? "audit_latest_commits";
+      if (opt === "dismiss_review_watch") {
+        const sharedFateTargets = work.archiveAndClean({
+          cleanDisk: Boolean(intent.cleanDisk),
+          now,
+        });
+        return {
+          ok: true,
+          intentId: intent.intentId,
+          caseKey: work.identity.caseKey,
+          actionId: intent.actionId,
+          summary: `Üçüncü taraf PR #${work.identity.number} inceleme takibinden çıkarıldı.`,
+          sharedFateTargets,
+          updatedAt: now,
+        };
+      }
+      if (opt === "prepare_review_comment") {
+        return this.executeIntent(
+          work,
+          { ...intent, actionId: "draft_reviewer_verdict" },
+          now,
+        );
+      }
+      if (work.ownership.isUnassigned()) {
+        work.transferOwnership(
+          {
+            kind: "local",
+            provider: "codex",
+            targetId: "local-reviewer-audit",
+            label: "Yerel Ajan · Salt-Okunur PR İnceleyici",
+            shortLabel: "Yerel · İnceleyici",
+            handoffId: `hoff_rev_${intent.intentId}`,
+            turnNumber: 1,
+          },
+          "Üçüncü taraf PR üzerinde salt-okunur inceleme oturumu başlatıldı.",
+          now,
+        );
+      }
+      work.appendTurn({
+        turnId: `rev_audit_${intent.intentId}`,
+        handoffId: work.ownership.activeOwner.handoffId ?? "handoff_rev",
+        turnNumber: (work.ownership.activeOwner.turnNumber ?? 0) + 1,
+        speaker: "user",
+        ownerKind: work.ownership.activeOwner.kind,
+        ownerLabel: "İnceleyici Operatör",
+        markdownReply: `PR #${work.identity.number} (@${work.identity.prAuthor ?? "yazar"}) üzerindeki son commit farkı salt-okunur incelemeye alındı.`,
+        createdAt: now,
+      });
+      return {
+        ok: true,
+        intentId: intent.intentId,
+        caseKey: work.identity.caseKey,
+        actionId: intent.actionId,
+        summary: `PR #${work.identity.number} (@${work.identity.prAuthor ?? "yazar"}) salt-okunur inceleme kuyruğuna alındı (push kilitli).`,
         updatedAt: now,
       };
     }

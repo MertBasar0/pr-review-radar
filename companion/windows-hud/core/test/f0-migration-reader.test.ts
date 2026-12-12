@@ -36,9 +36,36 @@ async function createEmpiricalLegacyHudFixture(): Promise<string> {
   const stateDir = path.join(hudRoot, "state");
 
   await writeJson(path.join(stateDir, "config.json"), {
+    viewerHandle: "MertBasar0",
     repositories: ["openclaw/openclaw"],
     watch: { repo: "openclaw/openclaw" },
   });
+
+  // Top-level array coauthored slice (matches `gh pr list --search "MertBasar0 -author:MertBasar0"`):
+  // - #209670 has MertBasar0 in commit authors -> `coauthored_pr`
+  // - #207143 by @Tosko4 has NO MertBasar0 commit -> `reviewed_pr` (viewer only left a review!)
+  await writeJson(path.join(stateDir, "openclaw__openclaw-coauthored.json"), [
+    {
+      number: 209670,
+      title: "fix(cron): show whether a timed-out trigger was waiting for approval",
+      url: "https://github.com/openclaw/openclaw/pull/209670",
+      headRefName: "fix/cron-timeout",
+      headRefOid: "1234567890abcdef1234567890abcdef12345678",
+      author: { login: "roboclaw-bot" },
+      commits: [{ authors: [{ login: "roboclaw-bot" }, { login: "MertBasar0" }] }],
+      updatedAt: "2026-12-10T11:00:00.000Z",
+    },
+    {
+      number: 207143,
+      title: "fix: load MCP tools their server marks as always-load",
+      url: "https://github.com/openclaw/openclaw/pull/207143",
+      headRefName: "fix/mcp-always-load",
+      headRefOid: "7c41f02a889900112233445566778899aabbccdd",
+      author: { login: "Tosko4" },
+      commits: [{ authors: [{ login: "Tosko4" }] }],
+      updatedAt: "2026-12-10T11:30:00.000Z",
+    },
+  ]);
 
   await writeJson(path.join(stateDir, "watch-state.json"), {
     repo: "openclaw/openclaw",
@@ -313,9 +340,19 @@ test("F0 readLegacyHudState merges multi-bucket empirical cases losslessly with 
     "readLegacyHudState must not create, delete, or mutate a single byte in the legacy HUD directory",
   );
 
-  // 5 unique cases (#198572 merged from local + robo + lifecycle into 1 WorkCase!)
-  assert.equal(cases.length, 5);
+  // 7 unique cases (5 session cases + 1 coauthored radar PR #209670 + 1 reviewed external PR #207143)
+  assert.equal(cases.length, 7);
   const byKey = new Map(cases.map((c) => [c.identity.caseKey, c]));
+
+  const c209670 = byKey.get("openclaw/openclaw#209670");
+  assert.ok(c209670);
+  assert.equal(c209670.identity.caseRole, "coauthored_pr");
+  assert.equal(c209670.identity.prAuthor, "roboclaw-bot");
+
+  const c207143 = byKey.get("openclaw/openclaw#207143");
+  assert.ok(c207143);
+  assert.equal(c207143.identity.caseRole, "reviewed_pr");
+  assert.equal(c207143.identity.prAuthor, "Tosko4");
 
   // Case 1: #198572 merged aggregate
   const c198572 = byKey.get("openclaw/openclaw#198572");
@@ -382,7 +419,7 @@ test("F0 WorkCaseStore persists imported snapshots in STRICT SQLite without touc
 
   const store = new WorkCaseStore(dbPath);
   const imported = await store.importFromLegacyHudRoot(hudRoot);
-  assert.equal(imported.length, 5);
+  assert.equal(imported.length, 7);
   store.close();
 
   const afterImportHashes = await hashDirectoryTree(hudRoot);
@@ -394,18 +431,21 @@ test("F0 WorkCaseStore persists imported snapshots in STRICT SQLite without touc
     const arbitrator = new ActionArbitrator();
 
     const activeList = reopened.listCases({ includeArchived: false });
-    assert.equal(activeList.length, 5);
+    assert.equal(activeList.length, 7);
 
     const viewByKey = new Map(activeList.map((w) => [w.identity.caseKey, arbitrator.projectView(w)]));
     assert.equal(viewByKey.get("openclaw/openclaw#216203")?.primaryAction?.actionId, "stand_down_duplicate");
+    assert.equal(viewByKey.get("openclaw/openclaw#207143")?.activeDomain, "external_review");
+    assert.equal(viewByKey.get("openclaw/openclaw#207143")?.primaryAction?.actionId, "inspect_reviewed_pr_updates");
 
     for (const view of viewByKey.values()) {
-      assert.equal(view.activeOwner.kind, "local");
-      assert.notEqual(
-        view.primaryAction?.requiredOwner,
-        "robo",
-        `Case ${view.identity.caseKey} leaked a Robo primary action under local ownership`,
-      );
+      if (view.activeOwner.kind === "local") {
+        assert.notEqual(
+          view.primaryAction?.requiredOwner,
+          "robo",
+          `Case ${view.identity.caseKey} leaked a Robo primary action under local ownership`,
+        );
+      }
     }
   } finally {
     reopened.close();

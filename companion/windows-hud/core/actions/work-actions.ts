@@ -109,7 +109,8 @@ export function buildActionCatalog(): ReadonlyMap<ActionId, WorkAction> {
       placement: "primary",
       responseMode: "draft_approval",
       mutatesGitHub: true,
-      canExecute: (w) => w.ownership.isUnassigned() && !w.archived,
+      canExecute: (w) =>
+        w.ownership.isUnassigned() && !w.archived && w.identity.caseRole !== "reviewed_pr",
       describePrimary: (w) =>
         w.prFacts.binding
           ? {
@@ -363,7 +364,7 @@ export function buildActionCatalog(): ReadonlyMap<ActionId, WorkAction> {
       }),
     }),
 
-    // --- DOMAIN 5: PULL REQUEST ---
+    // --- DOMAIN 5: PULL REQUEST (strictly authored / coauthored PRs; never third-party reviewed_pr!) ---
     new WorkAction({
       actionId: "publish_new_pr",
       domainId: "pull_request",
@@ -374,6 +375,7 @@ export function buildActionCatalog(): ReadonlyMap<ActionId, WorkAction> {
       canExecute: (w) =>
         !w.ownership.isUnassigned() &&
         !w.archived &&
+        w.identity.caseRole !== "reviewed_pr" &&
         w.prFacts.binding === null &&
         Boolean(w.gitFacts.candidateSha) &&
         !w.gitFacts.scopeDriftDetected &&
@@ -394,6 +396,7 @@ export function buildActionCatalog(): ReadonlyMap<ActionId, WorkAction> {
       canExecute: (w) =>
         !w.ownership.isUnassigned() &&
         !w.archived &&
+        w.identity.caseRole !== "reviewed_pr" &&
         w.prFacts.binding !== null &&
         w.prFacts.state === "open" &&
         Boolean(w.gitFacts.candidateSha) &&
@@ -416,6 +419,7 @@ export function buildActionCatalog(): ReadonlyMap<ActionId, WorkAction> {
       canExecute: (w) =>
         !w.ownership.isUnassigned() &&
         !w.archived &&
+        w.identity.caseRole !== "reviewed_pr" &&
         w.prFacts.ciState === "action_required" &&
         w.prFacts.failingCheckNames.length === 0,
       describePrimary: (w) => ({
@@ -435,6 +439,7 @@ export function buildActionCatalog(): ReadonlyMap<ActionId, WorkAction> {
       canExecute: (w) =>
         !w.ownership.isUnassigned() &&
         !w.archived &&
+        w.identity.caseRole !== "reviewed_pr" &&
         w.prFacts.mergeState === "DIRTY",
       describePrimary: (w) => ({
         verb: "Çakışmayı çözdür",
@@ -462,11 +467,12 @@ export function buildActionCatalog(): ReadonlyMap<ActionId, WorkAction> {
     new WorkAction({
       actionId: "approve_publications",
       domainId: "pull_request",
-      requiredOwner: "active_owner",
+      requiredOwner: "any",
       placement: "primary",
       responseMode: "draft_approval",
       mutatesGitHub: true,
-      canExecute: (w) => !w.ownership.isUnassigned() && !w.archived,
+      canExecute: (w) =>
+        !w.archived && (!w.ownership.isUnassigned() || w.identity.caseRole === "reviewed_pr"),
       describePrimary: (w, proposal) => {
         const count = proposal?.publications?.filter((p) => p.selected).length ?? proposal?.publications?.length ?? 1;
         return {
@@ -494,6 +500,48 @@ export function buildActionCatalog(): ReadonlyMap<ActionId, WorkAction> {
           rationale: "PR yaşam döngüsü tamamlandı; aktif oturum, askıdaki oturumlar ve çalışma kopyaları birlikte kapatılır.",
         };
       },
+    }),
+
+    // --- DOMAIN 6: EXTERNAL REVIEW (Third-party PRs where viewer only reviewed/commented) ---
+    new WorkAction({
+      actionId: "inspect_reviewed_pr_updates",
+      domainId: "external_review",
+      requiredOwner: "any",
+      placement: "primary",
+      responseMode: "guided_decision",
+      mutatesGitHub: false,
+      canExecute: (w) => !w.archived && w.identity.caseRole === "reviewed_pr",
+      describePrimary: (w) => {
+        const authorTag = w.identity.prAuthor ? `@${w.identity.prAuthor}` : "üçüncü taraf yazar";
+        return {
+          verb: "İnceleme kararını uygula",
+          detail: `PR #${w.prFacts.binding?.number ?? w.identity.number} (${authorTag}) · Salt-okunur inceleyici akışı`,
+          rationale: `Bu PR size ait değil (${authorTag}); dala push yapılmaz. Yeni commit'leri doğrulayabilir, inceleme notu hazırlayabilir veya takipten çıkarabilirsiniz.`,
+        };
+      },
+    }),
+    new WorkAction({
+      actionId: "draft_reviewer_verdict",
+      domainId: "external_review",
+      requiredOwner: "any",
+      placement: "primary",
+      responseMode: "draft_approval",
+      mutatesGitHub: true,
+      canExecute: (w) => !w.archived && w.identity.caseRole === "reviewed_pr",
+      describePrimary: (w) => ({
+        verb: "İnceleme yorumu / LGTM hazırla",
+        detail: `PR #${w.prFacts.binding?.number ?? w.identity.number} (@${w.identity.prAuthor ?? "yazar"}) → Onaylı yorum`,
+        rationale: "İncelediğiniz üçüncü taraf PR için yalnızca operatör onaylı inceleme yanıtı/LGTM taslağı yayınlanır.",
+      }),
+    }),
+    new WorkAction({
+      actionId: "dismiss_reviewed_pr",
+      domainId: "external_review",
+      requiredOwner: "any",
+      placement: "secondary",
+      responseMode: "lifecycle_closure",
+      mutatesGitHub: false,
+      canExecute: (w) => !w.archived && w.identity.caseRole === "reviewed_pr",
     }),
   ];
 

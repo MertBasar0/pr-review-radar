@@ -4,6 +4,7 @@ import type { WorkCase } from "../../../core/domain/work-case.ts";
 import { buildEmpiricalDemoCases } from "../../../core/store/demo-seed.ts";
 
 export type LayoutMode = "compact" | "wide";
+export type HostThemeId = "obsidian" | "cyberpunk" | "light";
 
 export interface HostStatePayload {
   cases: WorkCaseView[];
@@ -24,6 +25,7 @@ export type SceneToHostEnvelope =
   | { type: "cases.select"; caseKey: string }
   | { type: "intent.dispatch"; intent: IntentMessage }
   | { type: "window.setLayoutMode"; mode: LayoutMode | "toggle" }
+  | { type: "window.setTheme"; theme: HostThemeId }
   | { type: "window.setTopmost"; topmost: boolean }
   | { type: "window.minimizeToTray" }
   | { type: "clipboard.writeText"; text: string; label?: string };

@@ -20,6 +20,7 @@ internal sealed class MessageBroker
         "cases.select",
         "intent.dispatch",
         "window.setLayoutMode",
+        "window.setTheme",
         "window.setTopmost",
         "window.minimizeToTray",
         "clipboard.writeText",
@@ -51,11 +52,15 @@ internal sealed class MessageBroker
         "address_review_feedback",
         "approve_publications",
         "archive_and_clean",
+        "inspect_reviewed_pr_updates",
+        "draft_reviewer_verdict",
+        "dismiss_reviewed_pr",
     };
 
     private readonly SidecarSupervisor _sidecar;
     private readonly Action<string> _postJsonToScene;
     private readonly Action<string> _setLayoutMode;
+    private readonly Action<string> _setTheme;
     private readonly Action<bool> _setTopmost;
     private readonly Action _minimizeToTray;
     private readonly Action<string> _writeClipboard;
@@ -69,6 +74,7 @@ internal sealed class MessageBroker
         SidecarSupervisor sidecar,
         Action<string> postJsonToScene,
         Action<string> setLayoutMode,
+        Action<string> setTheme,
         Action<bool> setTopmost,
         Action minimizeToTray,
         Action<string> writeClipboard,
@@ -78,6 +84,7 @@ internal sealed class MessageBroker
         _sidecar = sidecar;
         _postJsonToScene = postJsonToScene;
         _setLayoutMode = setLayoutMode;
+        _setTheme = setTheme;
         _setTopmost = setTopmost;
         _minimizeToTray = minimizeToTray;
         _writeClipboard = writeClipboard;
@@ -132,6 +139,13 @@ internal sealed class MessageBroker
                 if (root.TryGetProperty("mode", out JsonElement modeEl) && modeEl.ValueKind == JsonValueKind.String)
                 {
                     _setLayoutMode(modeEl.GetString() ?? "toggle");
+                }
+                break;
+
+            case "window.setTheme":
+                if (root.TryGetProperty("theme", out JsonElement themeEl) && themeEl.ValueKind == JsonValueKind.String)
+                {
+                    _setTheme(themeEl.GetString() ?? "obsidian");
                 }
                 break;
 
@@ -293,8 +307,8 @@ internal sealed class MessageBroker
                     idempotentReplay = replay,
                 },
             });
+            // Single deterministic VDOM patch: do NOT send a duplicate BroadcastFullStateAsync() right after!
             _postJsonToScene(resultMsg);
-            await BroadcastFullStateAsync().ConfigureAwait(false);
         }
         catch (Exception ex)
         {

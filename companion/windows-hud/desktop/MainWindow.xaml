@@ -3,35 +3,37 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
-    Title="PR Review Radar · Odak Sahnesi"
+    Title="PR Radar // ODAK SAHNESİ"
     Width="440"
-    Height="840"
+    Height="860"
     MinWidth="380"
     MinHeight="520"
-    Background="#F4F6F9"
+    Background="#07090F"
     WindowStyle="None"
     ResizeMode="CanResize">
 
+    <!-- GlassFrameThickness="0" + CornerRadius="0" prevents Windows 11 DWM + WebView2 HwndHost airspace hit-test lag -->
     <WindowChrome.WindowChrome>
         <WindowChrome
             CaptionHeight="0"
-            CornerRadius="10"
-            GlassFrameThickness="1"
+            CornerRadius="0"
+            GlassFrameThickness="0"
             ResizeBorderThickness="6" />
     </WindowChrome.WindowChrome>
 
-    <Border BorderBrush="#ACB4C4" BorderThickness="1">
+    <Border x:Name="OuterFrameBorder" BorderBrush="#2D3A54" BorderThickness="1">
         <Grid>
             <Grid.RowDefinitions>
                 <RowDefinition Height="36" />
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
 
-            <!-- Native 36 DIP Title Bar (Window Ergonomics Owned by WPF) -->
+            <!-- Native 36 DIP Title Bar (Synced live with Obsidian / Cyberpunk / Polar theme) -->
             <Border
+                x:Name="TitleBarBorder"
                 Grid.Row="0"
-                Background="#EBEDF2"
-                BorderBrush="#D2D7E2"
+                Background="#0B0F18"
+                BorderBrush="#1E273A"
                 BorderThickness="0,0,0,1"
                 MouseLeftButtonDown="OnTitleBarMouseLeftButtonDown">
                 <Grid Margin="10,0,6,0">
@@ -42,26 +44,28 @@
 
                     <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                         <TextBlock
-                            Text="PR Radar · Odak Sahnesi"
-                            FontFamily="Segoe UI Variable Text, Segoe UI"
-                            FontSize="12.5"
-                            FontWeight="SemiBold"
-                            Foreground="#14181F"
+                            x:Name="TitleText"
+                            Text="ODAK SAHNESİ // PR RADAR"
+                            FontFamily="Cascadia Mono, Segoe UI Variable Text, Segoe UI"
+                            FontSize="12"
+                            FontWeight="Bold"
+                            Foreground="#EEF2FA"
                             VerticalAlignment="Center" />
                         <Border
+                            x:Name="ModeBadgeBorder"
                             Margin="8,0,0,0"
                             Padding="6,1"
-                            CornerRadius="4"
-                            Background="#FFFFFF"
-                            BorderBrush="#D2D7E2"
+                            CornerRadius="3"
+                            Background="#131926"
+                            BorderBrush="#2D3A54"
                             BorderThickness="1"
                             VerticalAlignment="Center">
                             <TextBlock
                                 x:Name="ModeBadgeText"
-                                Text="440 DIP"
+                                Text="Kompakt · 440 DIP"
                                 FontFamily="Cascadia Mono, Consolas"
-                                FontSize="11"
-                                Foreground="#464F5E" />
+                                FontSize="10.5"
+                                Foreground="#9AA6BE" />
                         </Border>
                     </StackPanel>
 
@@ -70,51 +74,53 @@
                             x:Name="TopmostButton"
                             Content="Üstte"
                             ToolTip="Her Zaman Üstte (Topmost)"
-                            Padding="7,3"
+                            Padding="8,3"
                             Margin="0,0,4,0"
                             FontSize="11.5"
-                            Background="#ECF1FD"
-                            BorderBrush="#2146C7"
-                            Foreground="#14181F"
+                            Background="#182031"
+                            BorderBrush="#5B7CFA"
+                            Foreground="#EEF2FA"
                             Click="OnTopmostButtonClick" />
                         <Button
                             x:Name="LayoutToggleButton"
                             Content="440 ↔ 1160"
                             ToolTip="Kompakt (440 DIP) ve Geniş Stüdyo (1160 DIP) arasında geçiş yap"
-                            Padding="7,3"
+                            Padding="8,3"
                             Margin="0,0,4,0"
                             FontSize="11.5"
-                            Background="#FFFFFF"
-                            BorderBrush="#ACB4C4"
-                            Foreground="#14181F"
+                            Background="#131926"
+                            BorderBrush="#2D3A54"
+                            Foreground="#EEF2FA"
                             Click="OnLayoutToggleButtonClick" />
                         <Button
+                            x:Name="MinButton"
                             Content="—"
                             ToolTip="Sistem tepsisine küçült"
                             Width="28"
                             Padding="0,3"
                             Margin="0,0,4,0"
                             FontSize="11.5"
-                            Background="#FFFFFF"
-                            BorderBrush="#ACB4C4"
-                            Foreground="#14181F"
+                            Background="#131926"
+                            BorderBrush="#2D3A54"
+                            Foreground="#EEF2FA"
                             Click="OnMinimizeToTrayClick" />
                         <Button
+                            x:Name="CloseButton"
                             Content="✕"
                             ToolTip="Kapat"
                             Width="28"
                             Padding="0,3"
                             FontSize="11.5"
-                            Background="#FFFFFF"
-                            BorderBrush="#ACB4C4"
-                            Foreground="#14181F"
+                            Background="#131926"
+                            BorderBrush="#2D3A54"
+                            Foreground="#EEF2FA"
                             Click="OnCloseButtonClick" />
                     </StackPanel>
                 </Grid>
             </Border>
 
             <!-- Offline WebView2 Odak Sahnesi (`https://hud.local/index.html`) -->
-            <wv2:WebView2 x:Name="SceneWebView" Grid.Row="1" DefaultBackgroundColor="#F4F6F9" />
+            <wv2:WebView2 x:Name="SceneWebView" Grid.Row="1" DefaultBackgroundColor="#07090F" />
         </Grid>
     </Border>
 </Window>

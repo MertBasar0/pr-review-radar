@@ -20,6 +20,7 @@ public partial class MainWindow : Window
     private readonly LayoutModeController _layoutController;
     private readonly TrayIconManager? _tray;
     private readonly MessageBroker _broker;
+    private string _activeTheme = "obsidian";
     private bool _allowRealClose;
     private bool _webViewReady;
 
@@ -50,6 +51,7 @@ public partial class MainWindow : Window
             _sidecar,
             PostJsonToScene,
             mode => Dispatcher.Invoke(() => SetLayoutMode(mode)),
+            theme => Dispatcher.Invoke(() => ApplyNativeShellTheme(theme)),
             pin => Dispatcher.Invoke(() => SetTopmost(pin)),
             () => Dispatcher.Invoke(HideToTray),
             text => Dispatcher.Invoke(() => Clipboard.SetText(text)),
@@ -207,14 +209,78 @@ public partial class MainWindow : Window
         _broker.BroadcastWindowMetrics();
     }
 
+    private void ApplyNativeShellTheme(string theme)
+    {
+        _activeTheme = string.IsNullOrWhiteSpace(theme) ? "obsidian" : theme.Trim().ToLowerInvariant();
+
+        if (_activeTheme == "cyberpunk")
+        {
+            OuterFrameBorder.BorderBrush = BrushOf(0x00, 0xF0, 0xFF);
+            TitleBarBorder.Background = BrushOf(0x05, 0x05, 0x0C);
+            TitleBarBorder.BorderBrush = BrushOf(0x00, 0x95, 0xB3);
+            TitleText.Foreground = BrushOf(0x00, 0xF0, 0xFF);
+            ModeBadgeBorder.Background = BrushOf(0x0E, 0x11, 0x24);
+            ModeBadgeBorder.BorderBrush = BrushOf(0xFF, 0x2A, 0x85);
+            ModeBadgeText.Foreground = BrushOf(0xFF, 0x94, 0xC2);
+            StyleTitleButtons(bg: BrushOf(0x0E, 0x11, 0x24), border: BrushOf(0x00, 0x95, 0xB3), fg: BrushOf(0xE8, 0xF8, 0xFF));
+        }
+        else if (_activeTheme == "light")
+        {
+            OuterFrameBorder.BorderBrush = BrushOf(0x94, 0xA3, 0xB8);
+            TitleBarBorder.Background = BrushOf(0xE4, 0xEA, 0xF3);
+            TitleBarBorder.BorderBrush = BrushOf(0xCB, 0xD5, 0xE1);
+            TitleText.Foreground = BrushOf(0x0F, 0x17, 0x2A);
+            ModeBadgeBorder.Background = BrushOf(0xFF, 0xFF, 0xFF);
+            ModeBadgeBorder.BorderBrush = BrushOf(0x94, 0xA3, 0xB8);
+            ModeBadgeText.Foreground = BrushOf(0x47, 0x55, 0x69);
+            StyleTitleButtons(bg: BrushOf(0xFF, 0xFF, 0xFF), border: BrushOf(0x94, 0xA3, 0xB8), fg: BrushOf(0x0F, 0x17, 0x2A));
+        }
+        else
+        {
+            OuterFrameBorder.BorderBrush = BrushOf(0x2D, 0x3A, 0x54);
+            TitleBarBorder.Background = BrushOf(0x0B, 0x0F, 0x18);
+            TitleBarBorder.BorderBrush = BrushOf(0x1E, 0x27, 0x3A);
+            TitleText.Foreground = BrushOf(0xEE, 0xF2, 0xFA);
+            ModeBadgeBorder.Background = BrushOf(0x13, 0x19, 0x26);
+            ModeBadgeBorder.BorderBrush = BrushOf(0x2D, 0x3A, 0x54);
+            ModeBadgeText.Foreground = BrushOf(0x9A, 0xA6, 0xBE);
+            StyleTitleButtons(bg: BrushOf(0x13, 0x19, 0x26), border: BrushOf(0x2D, 0x3A, 0x54), fg: BrushOf(0xEE, 0xF2, 0xFA));
+        }
+
+        UpdateTopmostVisual();
+    }
+
+    private void StyleTitleButtons(SolidColorBrush bg, SolidColorBrush border, SolidColorBrush fg)
+    {
+        foreach (var btn in new[] { LayoutToggleButton, MinButton, CloseButton })
+        {
+            btn.Background = bg;
+            btn.BorderBrush = border;
+            btn.Foreground = fg;
+        }
+        TopmostButton.Foreground = fg;
+    }
+
+    private static SolidColorBrush BrushOf(byte r, byte g, byte b) =>
+        new(Color.FromRgb(r, g, b));
+
     private void UpdateTopmostVisual()
     {
-        TopmostButton.Background = Topmost
-            ? new SolidColorBrush(Color.FromRgb(0xEC, 0xF1, 0xFD))
-            : new SolidColorBrush(Colors.White);
-        TopmostButton.BorderBrush = Topmost
-            ? new SolidColorBrush(Color.FromRgb(0x21, 0x46, 0xC7))
-            : new SolidColorBrush(Color.FromRgb(0xAC, 0xB4, 0xC4));
+        if (_activeTheme == "cyberpunk")
+        {
+            TopmostButton.Background = Topmost ? BrushOf(0x08, 0x27, 0x34) : BrushOf(0x0E, 0x11, 0x24);
+            TopmostButton.BorderBrush = Topmost ? BrushOf(0x00, 0xF0, 0xFF) : BrushOf(0x19, 0x29, 0x45);
+        }
+        else if (_activeTheme == "light")
+        {
+            TopmostButton.Background = Topmost ? BrushOf(0xE0, 0xEA, 0xFF) : BrushOf(0xFF, 0xFF, 0xFF);
+            TopmostButton.BorderBrush = Topmost ? BrushOf(0x1D, 0x4E, 0xD8) : BrushOf(0x94, 0xA3, 0xB8);
+        }
+        else
+        {
+            TopmostButton.Background = Topmost ? BrushOf(0x1A, 0x25, 0x47) : BrushOf(0x13, 0x19, 0x26);
+            TopmostButton.BorderBrush = Topmost ? BrushOf(0x5B, 0x7C, 0xFA) : BrushOf(0x2D, 0x3A, 0x54);
+        }
     }
 
     private void UpdateModeBadge()
@@ -379,11 +445,22 @@ public partial class MainWindow : Window
             return;
         }
 
-        // Toggle layout 440 DIP -> 1160 DIP Wide Studio and verify DOM layout attribute updates
+        // Toggle layout 440 DIP -> 1160 DIP Wide Studio and switch to Cyberpunk theme inside WebView2
         SetLayoutMode("wide");
+        await SceneWebView.CoreWebView2.ExecuteScriptAsync("""
+            (() => {
+              const sel = document.querySelector('#theme-select');
+              if (sel) {
+                sel.value = 'cyberpunk';
+                sel.dispatchEvent(new Event('change', { bubbles: true }));
+              }
+            })()
+            """);
         await Task.Delay(200);
         string wideRaw = await SceneWebView.CoreWebView2.ExecuteScriptAsync(
             "document.querySelector('.odak-app')?.getAttribute('data-layout')");
+        string themeRaw = await SceneWebView.CoreWebView2.ExecuteScriptAsync(
+            "document.querySelector('.odak-app')?.getAttribute('data-theme')");
 
         // Dispatch a real free-conversation intent from inside WebView2 through MessageBroker -> Node Sidecar -> SQLite -> DOM
         await SceneWebView.CoreWebView2.ExecuteScriptAsync("""
@@ -429,6 +506,8 @@ public partial class MainWindow : Window
             sidecarHealthy = _sidecar.IsHealthy,
             initialCompact = initialDom.RootElement,
             wideLayoutAttr = JsonDocument.Parse(wideRaw).RootElement.GetString(),
+            domThemeAttr = JsonDocument.Parse(themeRaw).RootElement.GetString(),
+            nativeShellTheme = _activeTheme,
             wideWindowWidthDip = Math.Round(ActualWidth, 1),
             intentRoundTripToast = toastText,
         }, new JsonSerializerOptions { WriteIndented = true });

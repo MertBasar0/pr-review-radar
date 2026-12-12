@@ -462,5 +462,49 @@ export function buildEmpiricalDemoCases(): WorkCase[] {
     updatedAt: "2026-12-11T07:40:00.000Z",
   });
 
-  return [case198572, case201468, case216203, case206691, case202096];
+  // 6) PR #207143 (@Tosko4): ExternalReviewDomain — Third-party PR where viewer only left a review!
+  const case207143 = new WorkCase({
+    repo: "openclaw/openclaw",
+    number: 207143,
+    originKind: "pull_request",
+    caseRole: "reviewed_pr",
+    prAuthor: "Tosko4",
+    title: "fix: load MCP tools their server marks as always-load during startup handshake",
+    url: "https://github.com/openclaw/openclaw/pull/207143",
+    prFacts: {
+      binding: {
+        number: 207143,
+        url: "https://github.com/openclaw/openclaw/pull/207143",
+        branch: "fix/mcp-always-load-tools",
+        base: "main",
+        fork: "Tosko4/openclaw",
+        author: "Tosko4",
+      },
+      state: "open",
+      headSha: "7c41f02a889900112233445566778899aabbccdd",
+      mergeState: "CLEAN",
+      ciState: "passing",
+      changedFiles: 4,
+    },
+    turns: [
+      {
+        turnId: "radar_rev_207143",
+        handoffId: "radar_review_watch",
+        turnNumber: 1,
+        speaker: "system",
+        ownerKind: "unassigned",
+        ownerLabel: "İnceleyici Radarı (Salt-Okunur)",
+        markdownReply: [
+          "Bu PR **@Tosko4** tarafından açıldı; siz bu PR'a **inceleyici (reviewer)** olarak yorum bıraktınız.",
+          "",
+          "- **Güvenlik Kuralı:** Başkasının PR dalına push ve conflict rebase kapalıdır.",
+          "- Yazarın ittiği son commit'in (`7c41f02a`) bulgularınızı kapatıp kapatmadığını salt-okunur inceletebilir veya LGTM / takip yorumu hazırlayabilirsiniz.",
+        ].join("\n"),
+        createdAt: "2026-12-11T07:30:00.000Z",
+      },
+    ],
+    updatedAt: "2026-12-11T07:30:00.000Z",
+  });
+
+  return [case198572, case201468, case216203, case206691, case202096, case207143];
 }

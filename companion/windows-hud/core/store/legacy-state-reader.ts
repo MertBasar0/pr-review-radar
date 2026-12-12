@@ -3,6 +3,7 @@ import path from "node:path";
 import type {
   AgentOwner,
   AssistantTurnEnvelope,
+  CaseRole,
   CheckRunEvidence,
   ConsultationThread,
   PausedOwnerRecord,
@@ -92,6 +93,33 @@ function detectUpstreamPollutionCount(text: string): number {
  * `watch-state.json`, `*-authored.json`) without modifying a single byte on disk, merging disconnected
  * `local`, `robo`, and `consult` records for the same `(repo, number)` into one `WorkCase` aggregate.
  */
+function normalizeHandle(raw: unknown): string {
+  return String(raw ?? "")
+    .trim()
+    .replace(/^@/, "")
+    .toLowerCase();
+}
+
+function extractAuthorLogin(rawAuthor: unknown): string | null {
+  if (typeof rawAuthor === "string" && rawAuthor.trim()) return rawAuthor.trim();
+  const obj = asObj(rawAuthor);
+  return asStr(obj?.login);
+}
+
+function hasCommitCoAuthor(commits: unknown, normalizedViewer: string): boolean {
+  if (!normalizedViewer || !Array.isArray(commits)) return false;
+  for (const rawCommit of commits) {
+    const c = asObj(rawCommit);
+    const authors = Array.isArray(c?.authors) ? c!.authors : [];
+    for (const rawAuthor of authors) {
+      if (normalizeHandle(asObj(rawAuthor)?.login) === normalizedViewer) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 export async function readLegacyHudState(hudRoot: string): Promise<WorkCase[]> {
   const stateDir = path.join(hudRoot, "state");
   const handoffsDir = path.join(stateDir, "handoffs");
@@ -100,14 +128,17 @@ export async function readLegacyHudState(hudRoot: string): Promise<WorkCase[]> {
   const lifecycleDir = path.join(stateDir, "work-lifecycle");
 
   const config = asObj(await readJsonSafe(path.join(stateDir, "config.json")));
+  const viewerHandle = normalizeHandle(config?.viewerHandle);
   const defaultRepo =
     asStr(asObj(config?.watch)?.repo) ??
     (Array.isArray(config?.repositories) ? asStr(config.repositories[0]) : null) ??
     "openclaw/openclaw";
 
-  // 1. Collect PR/Issue metadata from watch-state.json and *-authored.json slices.
+  // 1. Collect PR/Issue metadata + deterministic authorship/review relationship from watch-state & slice files.
   const metaTitleByKey = new Map<string, string>();
   const prSweepByKey = new Map<string, JsonObject>();
+  const prRoleByKey = new Map<string, { role: CaseRole; author: string | null }>();
+  const radarPrKeys = new Set<string>();
 
   const watchState = asObj(await readJsonSafe(path.join(stateDir, "watch-state.json")));
   const watchItems = [
@@ -131,25 +162,59 @@ export async function readLegacyHudState(hudRoot: string): Promise<WorkCase[]> {
   }
 
   for (const file of await listDirSafe(stateDir)) {
-    if (!file.endsWith("-authored.json") && !file.endsWith("-recent.json")) continue;
-    const slice = asObj(await readJsonSafe(path.join(stateDir, file)));
-    const items = Array.isArray(slice?.items)
-      ? slice.items
-      : Array.isArray(slice?.pullRequests)
-        ? slice.pullRequests
-        : [];
-    const sliceRepo = asStr(slice?.repo);
+    const sliceMatch = /^(.+)-(authored|coauthored|reviews|recent|mergeability)\.json$/i.exec(file);
+    if (!sliceMatch) continue;
+    const repoFromFilename = sliceMatch[1]!.replace(/__/g, "/").toLowerCase();
+    const sliceKind = sliceMatch[2]!.toLowerCase();
+
+    const rawSlice = await readJsonSafe(path.join(stateDir, file));
+    const sliceObj = asObj(rawSlice);
+    const items: unknown[] = Array.isArray(rawSlice)
+      ? rawSlice
+      : Array.isArray(sliceObj?.items)
+        ? sliceObj!.items
+        : Array.isArray(sliceObj?.pullRequests)
+          ? sliceObj!.pullRequests
+          : [];
+    const sliceRepo = (asStr(sliceObj?.repo) ?? repoFromFilename ?? defaultRepo).toLowerCase();
+
     for (const raw of items) {
       const pr = asObj(raw);
       if (!pr) continue;
-      const repo = (asStr(pr.repo) ?? sliceRepo ?? defaultRepo).toLowerCase();
+      const repo = (asStr(pr.repo) ?? sliceRepo).toLowerCase();
       const num = asNum(pr.number);
       if (!num) continue;
       try {
         const k = canonicalCaseKey(repo, num);
         const title = asStr(pr.title);
         if (title) metaTitleByKey.set(k, title);
-        prSweepByKey.set(k, pr);
+        const prevPr = prSweepByKey.get(k);
+        prSweepByKey.set(k, { ...(prevPr ?? {}), ...pr });
+
+        const authorLogin = extractAuthorLogin(pr.author) ?? extractAuthorLogin(prevPr?.author);
+        const normAuthor = normalizeHandle(authorLogin);
+        const isViewerAuthor =
+          sliceKind === "authored" || Boolean(viewerHandle && normAuthor && normAuthor === viewerHandle);
+        const isCommitCoAuthor =
+          !isViewerAuthor &&
+          hasCommitCoAuthor(pr.commits ?? prevPr?.commits, viewerHandle);
+
+        if (isViewerAuthor) {
+          prRoleByKey.set(k, { role: "authored_pr", author: authorLogin });
+          radarPrKeys.add(k);
+        } else if (isCommitCoAuthor) {
+          if (prRoleByKey.get(k)?.role !== "authored_pr") {
+            prRoleByKey.set(k, { role: "coauthored_pr", author: authorLogin });
+          }
+          radarPrKeys.add(k);
+        } else if (sliceKind === "coauthored" || sliceKind === "reviews") {
+          // `*-coauthored.json` comes from `gh pr list --search "<viewer> -author:<viewer>"`, so entries
+          // without commit co-authorship are third-party PRs where viewer left a review or comment!
+          if (!prRoleByKey.has(k)) {
+            prRoleByKey.set(k, { role: "reviewed_pr", author: authorLogin });
+          }
+          radarPrKeys.add(k);
+        }
       } catch {
         // Ignore invalid entry.
       }
@@ -268,12 +333,33 @@ export async function readLegacyHudState(hudRoot: string): Promise<WorkCase[]> {
     }
   }
 
-  // 6. Unite all discovered case keys into single WorkCase aggregates.
+  // 6. Unite all discovered session keys + active authored/coauthored/reviewed radar PRs into WorkCase aggregates.
+  // Avoid creating a second standalone PR card when an issue session (e.g. #201468 -> PR #201741) already binds that PR!
+  const boundPrKeysFromSessions = new Set<string>();
+  for (const [k, row] of localByKey) {
+    const repo = k.split("#")[0]!;
+    const prN = asNum(row.prNumber);
+    if (prN) boundPrKeysFromSessions.add(canonicalCaseKey(repo, prN));
+  }
+  for (const [k, row] of roboByKey) {
+    const repo = k.split("#")[0]!;
+    const prN =
+      asNum(asObj(row.prBinding)?.number) ??
+      asNum(asObj(row.publication)?.prNumber) ??
+      asNum(asObj(row.prStatus)?.number);
+    if (prN) boundPrKeysFromSessions.add(canonicalCaseKey(repo, prN));
+  }
+
   const allKeys = new Set<string>([
     ...localByKey.keys(),
     ...roboByKey.keys(),
     ...consultByKey.keys(),
   ]);
+  for (const rk of radarPrKeys) {
+    if (!boundPrKeysFromSessions.has(rk)) {
+      allKeys.add(rk);
+    }
+  }
 
   const cases: WorkCase[] = [];
 
@@ -309,7 +395,9 @@ export async function readLegacyHudState(hudRoot: string): Promise<WorkCase[]> {
       `#${number}`;
 
     const originKind: "issue" | "pull_request" =
-      roboRow?.originKind === "pull_request" || consultRow?.kind === "pr"
+      roboRow?.originKind === "pull_request" ||
+      consultRow?.kind === "pr" ||
+      (!localRow && !roboRow && radarPrKeys.has(caseKey))
         ? "pull_request"
         : "issue";
 
@@ -530,11 +618,16 @@ export async function readLegacyHudState(hudRoot: string): Promise<WorkCase[]> {
       (originKind === "pull_request" ? number : null);
 
     if (boundPrNum) {
+      const sweepKey = canonicalCaseKey(repo, boundPrNum);
+      const sweepPr = prSweepByKey.get(sweepKey);
+      const sweepAuthor = extractAuthorLogin(sweepPr?.author);
+
       const prUrl =
         asStr(localRow?.prUrl) ??
         asStr(prBindingRaw?.url) ??
         asStr(roboPublicationRaw?.prUrl) ??
         asStr(prStatusRaw?.url) ??
+        asStr(sweepPr?.url) ??
         `https://github.com/${repo}/pull/${boundPrNum}`;
       prFacts.binding = {
         number: boundPrNum,
@@ -542,23 +635,28 @@ export async function readLegacyHudState(hudRoot: string): Promise<WorkCase[]> {
         branch:
           asStr(prBindingRaw?.branch) ??
           asStr(roboPublicationRaw?.branch) ??
-          asStr(prStatusRaw?.branch),
+          asStr(prStatusRaw?.branch) ??
+          asStr(sweepPr?.headRefName),
         base: asStr(prBindingRaw?.base) ?? asStr(prStatusRaw?.base) ?? "main",
         fork:
           asStr(prBindingRaw?.fork) ??
           asStr(roboPublicationRaw?.fork) ??
           asStr(prStatusRaw?.fork),
-        author: asStr(prBindingRaw?.author) ?? asStr(prStatusRaw?.author),
+        author:
+          asStr(prBindingRaw?.author) ??
+          asStr(prStatusRaw?.author) ??
+          sweepAuthor,
       };
-      const st = asStr(prStatusRaw?.state)?.toLowerCase();
+      const st = (asStr(prStatusRaw?.state) ?? asStr(sweepPr?.state))?.toLowerCase();
       prFacts.state = st === "merged" || st === "closed" || st === "open" ? st : "open";
-      prFacts.isDraft = Boolean(prStatusRaw?.draft);
-      prFacts.headSha = asStr(prStatusRaw?.headSha) ?? asStr(consultRow?.sha);
+      prFacts.isDraft = Boolean(prStatusRaw?.draft ?? sweepPr?.isDraft);
+      prFacts.headSha =
+        asStr(prStatusRaw?.headSha) ?? asStr(consultRow?.sha) ?? asStr(sweepPr?.headRefOid);
       prFacts.baseSha = asStr(prStatusRaw?.baseSha);
-      prFacts.changedFiles = asNum(prStatusRaw?.changedFiles);
+      prFacts.changedFiles =
+        asNum(prStatusRaw?.changedFiles) ??
+        (Array.isArray(sweepPr?.files) ? sweepPr!.files.length : null);
 
-      const sweepKey = canonicalCaseKey(repo, boundPrNum);
-      const sweepPr = prSweepByKey.get(sweepKey);
       if (sweepPr) {
         const mergeRaw = asStr(sweepPr.mergeStateStatus ?? sweepPr.mergeable)?.toUpperCase();
         if (
@@ -697,6 +795,76 @@ export async function readLegacyHudState(hudRoot: string): Promise<WorkCase[]> {
       });
     }
 
+    // Determine CaseRole (`authored_pr`, `coauthored_pr`, `reviewed_pr`, or `issue_work`)
+    const boundSweepKey = boundPrNum ? canonicalCaseKey(repo, boundPrNum) : null;
+    const roleInfo = boundSweepKey ? prRoleByKey.get(boundSweepKey) : prRoleByKey.get(caseKey);
+    const resolvedAuthor = prFacts.binding?.author ?? roleInfo?.author ?? null;
+    let caseRole: CaseRole;
+    if (!boundPrNum && originKind === "issue") {
+      caseRole = "issue_work";
+    } else if (roleInfo) {
+      // If we actively launched a local or robo-work coding session on a PR, treat roboclaw-bot session PRs as coauthored_pr
+      if (roleInfo.role === "reviewed_pr" && (localRow || roboRow)) {
+        caseRole = "coauthored_pr";
+      } else {
+        caseRole = roleInfo.role;
+      }
+    } else if (resolvedAuthor && viewerHandle) {
+      const normResolved = normalizeHandle(resolvedAuthor);
+      if (normResolved === viewerHandle) {
+        caseRole = "authored_pr";
+      } else if (localRow || roboRow) {
+        caseRole = "coauthored_pr";
+      } else {
+        caseRole = "reviewed_pr";
+      }
+    } else {
+      caseRole = boundPrNum ? "authored_pr" : "issue_work";
+    }
+
+    if (turns.length === 0 && boundPrNum) {
+      const sweepPr = boundSweepKey ? prSweepByKey.get(boundSweepKey) : null;
+      if (caseRole === "reviewed_pr") {
+        turns.push({
+          turnId: `radar_rev_${number}`,
+          handoffId: "radar_review_watch",
+          turnNumber: 1,
+          speaker: "system",
+          ownerKind: "unassigned",
+          ownerLabel: "İnceleyici Radarı (Salt-Okunur)",
+          markdownReply: [
+            `Bu PR **@${resolvedAuthor ?? "üçüncü taraf"}** tarafından açıldı; siz bu PR'a **inceleyici (reviewer)** olarak katıldınız.`,
+            "",
+            `- **Dal:** \`${prFacts.binding?.branch ?? "head"}\` · **Son Commit:** \`${(prFacts.headSha ?? "bilinmiyor").slice(0, 8)}\``,
+            "- **Güvenlik Kuralı:** Başkasına ait PR dalına doğrudan push ve conflict rebase işlemleri kapalıdır; son commit farkını inceletebilir, LGTM/takip yorumu hazırlayabilir veya inceleme takibinden çıkarabilirsiniz.",
+          ].join("\n"),
+          createdAt: asStr(sweepPr?.updatedAt) ?? new Date().toISOString(),
+        });
+      } else if (consultations.length > 0) {
+        turns.push({
+          turnId: `radar_consult_${number}`,
+          handoffId: consultations[0]!.handoffId ?? "radar_consult",
+          turnNumber: 1,
+          speaker: "system",
+          ownerKind: "unassigned",
+          ownerLabel: "PR & Yan Danışma Kaydı",
+          markdownReply: `**PR #${boundPrNum}** için kayıtlı **${consultations.reduce((n, c) => n + c.turns.length, 0)} yan danışma turu** bulundu. Sağ üstteki **İşlemler ▾** menüsünden yan danışma geçmişini açabilir veya yerel ajanla işi devralabilirsiniz.`,
+          createdAt: consultations[0]!.updatedAt,
+        });
+      } else {
+        turns.push({
+          turnId: `radar_pr_${number}`,
+          handoffId: "radar_pr_watch",
+          turnNumber: 1,
+          speaker: "system",
+          ownerKind: "unassigned",
+          ownerLabel: caseRole === "coauthored_pr" ? `Ortak PR (@${resolvedAuthor ?? "roboclaw"})` : "Açık PR Özeti",
+          markdownReply: `**PR #${boundPrNum}** (\`${prFacts.binding?.branch ?? "branch"}\` · \`${(prFacts.headSha ?? "").slice(0, 8)}\`) radar takibinde. Yerel ajanla mevcut dalı devralabilir veya yan danışma başlatabilirsiniz.`,
+          createdAt: asStr(sweepPr?.updatedAt) ?? new Date().toISOString(),
+        });
+      }
+    }
+
     const activeKindKey =
       activeOwner.kind === "local"
         ? `local:${caseKey}`
@@ -719,12 +887,14 @@ export async function readLegacyHudState(hudRoot: string): Promise<WorkCase[]> {
       prFacts.state === "merged" ||
       prFacts.state === "closed";
 
+    const sweepPrForTime = boundSweepKey ? prSweepByKey.get(boundSweepKey) : null;
     const updatedAt =
       activeOwner.kind === "local"
         ? (asStr(localRow?.updatedAt) ?? asStr(roboRow?.updatedAt) ?? new Date().toISOString())
         : (asStr(roboRow?.updatedAt) ??
             asStr(consultRow?.updatedAt) ??
             asStr(localRow?.updatedAt) ??
+            asStr(sweepPrForTime?.updatedAt) ??
             new Date().toISOString());
 
     cases.push(
@@ -732,6 +902,8 @@ export async function readLegacyHudState(hudRoot: string): Promise<WorkCase[]> {
         repo,
         number,
         originKind,
+        caseRole,
+        prAuthor: resolvedAuthor,
         title,
         url: prFacts.binding?.url ?? asStr(roboRow?.issueUrl) ?? `https://github.com/${repo}/issues/${number}`,
         ownership,

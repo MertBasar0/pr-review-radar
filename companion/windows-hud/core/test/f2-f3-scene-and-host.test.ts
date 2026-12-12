@@ -100,6 +100,8 @@ test("F3 live WPF + WebView2 (https://hud.local/) + MessageBroker + Node Sidecar
       inlineStyleCount: number;
     };
     wideLayoutAttr: string;
+    domThemeAttr: string;
+    nativeShellTheme: string;
     wideWindowWidthDip: number;
     intentRoundTripToast: string;
   };
@@ -108,7 +110,7 @@ test("F3 live WPF + WebView2 (https://hud.local/) + MessageBroker + Node Sidecar
   assert.equal(report.origin, "https://hud.local/index.html");
   assert.equal(report.sidecarHealthy, true);
   assert.equal(report.initialCompact.ready, true);
-  assert.equal(report.initialCompact.cardCount, 5);
+  assert.equal(report.initialCompact.cardCount, 6);
   assert.equal(report.initialCompact.layout, "compact");
   assert.equal(report.initialCompact.stripHasConsultButton, false, "Craft #2: Telemetry strip must have no consult button");
   assert.equal(report.initialCompact.inlineOnclickCount, 0, "Craft #9: Zero inline onclick attributes");
@@ -119,6 +121,8 @@ test("F3 live WPF + WebView2 (https://hud.local/) + MessageBroker + Node Sidecar
     "Primary CTA on locally owned #198572 must never leak Robo",
   );
   assert.equal(report.wideLayoutAttr, "wide");
+  assert.equal(report.domThemeAttr, "cyberpunk");
+  assert.equal(report.nativeShellTheme, "cyberpunk", "WPF native title bar must sync live with Cyberpunk theme");
   assert.ok(report.wideWindowWidthDip >= 1000, `Expected wide studio >= 1000 DIP, got ${report.wideWindowWidthDip}`);
   assert.match(report.intentRoundTripToast, /Serbest konuşma mesajı/);
 });

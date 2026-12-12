@@ -19,7 +19,9 @@ export type IconName =
   | "chevronDown"
   | "columns"
   | "refresh"
-  | "dot";
+  | "dot"
+  | "eye"
+  | "search";
 
 export interface IconProps {
   name: IconName;
@@ -167,5 +169,19 @@ function renderPath(name: IconName): JSX.Element {
       );
     case "dot":
       return <circle cx="8" cy="8" r="3.4" fill="currentColor" stroke="none" />;
+    case "eye":
+      return (
+        <>
+          <path d="M1.6 8C3 5 5.3 3.6 8 3.6C10.7 3.6 13 5 14.4 8C13 11 10.7 12.4 8 12.4C5.3 12.4 3 11 1.6 8Z" />
+          <circle cx="8" cy="8" r="2.1" />
+        </>
+      );
+    case "search":
+      return (
+        <>
+          <circle cx="7.2" cy="7.2" r="4.4" />
+          <path d="M10.5 10.5L13.8 13.8" />
+        </>
+      );
   }
 }

@@ -2,6 +2,7 @@ import type { JSX } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type {
   ActionReceipt,
+  CaseRole,
   IntentMessage,
   SecondaryActionView,
   WorkCaseView,
@@ -10,11 +11,15 @@ import { ConsultationDrawerContent } from "./components/ConsultationDrawer.tsx";
 import { FocusDialog } from "./components/FocusDialog.tsx";
 import { Icon } from "./components/Icon.tsx";
 import { PolymorphicTurnResponseStage } from "./components/TurnResponseHandlers.tsx";
-import { createHostBridgeClient, type LayoutMode } from "./lib/host-bridge.ts";
+import {
+  createHostBridgeClient,
+  type HostThemeId,
+  type LayoutMode,
+} from "./lib/host-bridge.ts";
 import { renderSafeMarkdown } from "./lib/markdown.ts";
 
-type ThemeMode = "light" | "dark";
 type PaletteMode = "std" | "cb" | "mono";
+type RoleFilter = "all" | "mine" | "coauthored" | "reviewed" | "issue";
 
 function nextIntentId(prefix: string): string {
   return `${prefix}_${globalThis.crypto.randomUUID()}`;
@@ -32,6 +37,46 @@ function ciToneClass(summary: string): string {
   return "tone-neutral";
 }
 
+function describeCaseRole(role: CaseRole, author?: string | null): { label: string; tone: string; isReviewer: boolean } {
+  switch (role) {
+    case "reviewed_pr":
+      return {
+        label: author ? `İnceleyici · @${author}` : "İncelediğim PR",
+        tone: "tone-reviewer",
+        isReviewer: true,
+      };
+    case "coauthored_pr":
+      return {
+        label: author ? `Ortak · @${author.replace(/-bot$/i, "")}` : "Ortak PR",
+        tone: "tone-primary",
+        isReviewer: false,
+      };
+    case "authored_pr":
+      return {
+        label: "Benim PR'ım",
+        tone: "tone-ok",
+        isReviewer: false,
+      };
+    case "issue_work":
+    default:
+      return {
+        label: "Issue",
+        tone: "tone-neutral",
+        isReviewer: false,
+      };
+  }
+}
+
+function readStoredTheme(): HostThemeId {
+  try {
+    const saved = globalThis.localStorage?.getItem("odak_theme");
+    if (saved === "cyberpunk" || saved === "obsidian" || saved === "light") return saved;
+  } catch {
+    // Ignore storage restriction.
+  }
+  return "obsidian";
+}
+
 export function App(): JSX.Element {
   const bridge = useMemo(() => createHostBridgeClient(), []);
 
@@ -40,11 +85,21 @@ export function App(): JSX.Element {
   const [layoutMode, setLayoutMode] = useState<LayoutMode>(() =>
     typeof window !== "undefined" && window.innerWidth < 760 ? "compact" : "wide",
   );
-  const [theme, setTheme] = useState<ThemeMode>("light");
+  const [theme, setTheme] = useState<HostThemeId>(readStoredTheme);
   const [palette, setPalette] = useState<PaletteMode>("std");
   const [includeArchived, setIncludeArchived] = useState(false);
-  const [busy, setBusy] = useState(false);
+
+  // Instant search & role filtering (#202096, #198572, Reviewed PRs, etc.)
+  const [searchQuery, setSearchQuery] = useState("");
+  const [roleFilter, setRoleFilter] = useState<RoleFilter>("all");
+
+  // Zero-flicker delayed busy state: fast (<180ms) local sidecar calls never flash disabled!
+  const [inFlight, setInFlight] = useState(false);
+  const [visualBusy, setVisualBusy] = useState(false);
+  const busyTimerRef = useRef<number | null>(null);
+
   const [toast, setToast] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
 
   // Menus, drawers, and native <dialog> modals
   const [actionsMenuOpen, setActionsMenuOpen] = useState(false);
@@ -60,6 +115,38 @@ export function App(): JSX.Element {
   const [fixDraftByCase, setFixDraftByCase] = useState<Record<string, string>>({});
   const [freeChatByCase, setFreeChatByCase] = useState<Record<string, string>>({});
   const [cleanDiskChecked, setCleanDiskChecked] = useState(true);
+
+  const showToast = (kind: "ok" | "err", text: string) => {
+    setToast({ kind, text });
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 4500);
+  };
+
+  const beginFlight = () => {
+    setInFlight(true);
+    if (busyTimerRef.current !== null) window.clearTimeout(busyTimerRef.current);
+    busyTimerRef.current = window.setTimeout(() => setVisualBusy(true), 180);
+  };
+
+  const endFlight = () => {
+    setInFlight(false);
+    if (busyTimerRef.current !== null) {
+      window.clearTimeout(busyTimerRef.current);
+      busyTimerRef.current = null;
+    }
+    setVisualBusy(false);
+  };
+
+  useEffect(() => {
+    try {
+      globalThis.localStorage?.setItem("odak_theme", theme);
+    } catch {
+      // Ignore storage restriction.
+    }
+    bridge.send({ type: "window.setTheme", theme });
+  }, [theme, bridge]);
 
   useEffect(() => {
     if (!actionsMenuOpen) return;
@@ -102,7 +189,10 @@ export function App(): JSX.Element {
           setIncludeArchived(msg.payload.includeArchived);
         }
         setSelectedKey((prev) => {
-          if (msg.payload.selectedCaseKey && incoming.some((c) => c.identity.caseKey === msg.payload.selectedCaseKey)) {
+          if (
+            msg.payload.selectedCaseKey &&
+            incoming.some((c) => c.identity.caseKey === msg.payload.selectedCaseKey)
+          ) {
             return msg.payload.selectedCaseKey;
           }
           if (prev && incoming.some((c) => c.identity.caseKey === prev)) {
@@ -111,26 +201,23 @@ export function App(): JSX.Element {
           return incoming[0]?.identity.caseKey ?? null;
         });
         if (msg.payload.lastError) {
-          setToast({ kind: "err", text: msg.payload.lastError });
+          showToast("err", msg.payload.lastError);
         }
-        setBusy(false);
+        endFlight();
       } else if (msg.type === "host.windowMetrics") {
         setLayoutMode(msg.payload.layoutMode);
         if (msg.payload.highContrast) {
           setPalette("mono");
         }
       } else if (msg.type === "host.intentResult") {
-        setBusy(false);
+        endFlight();
         if (!msg.payload.ok) {
-          setToast({
-            kind: "err",
-            text: msg.payload.error ?? "İşlem çekirdek kuralları tarafından reddedildi.",
-          });
+          showToast("err", msg.payload.error ?? "İşlem çekirdek kuralları tarafından reddedildi.");
           return;
         }
         const rec: ActionReceipt | undefined = msg.payload.receipt;
         if (rec) {
-          setToast({ kind: "ok", text: rec.summary });
+          showToast("ok", rec.summary);
         }
         if (msg.payload.updatedCase) {
           const updated = msg.payload.updatedCase;
@@ -147,21 +234,56 @@ export function App(): JSX.Element {
     });
 
     bridge.send({ type: "scene.ready", includeArchived: false });
+    bridge.send({ type: "window.setTheme", theme });
     return unsub;
   }, [bridge]);
 
+  // Role counts across loaded cases
+  const roleCounts = useMemo(() => {
+    let mine = 0;
+    let coauthored = 0;
+    let reviewed = 0;
+    let issue = 0;
+    for (const c of cases) {
+      if (c.identity.caseRole === "authored_pr") mine++;
+      else if (c.identity.caseRole === "coauthored_pr") coauthored++;
+      else if (c.identity.caseRole === "reviewed_pr") reviewed++;
+      else issue++;
+    }
+    return { all: cases.length, mine, coauthored, reviewed, issue };
+  }, [cases]);
+
+  // Filtered cases by search query (#202096, title, @author, PR number) and Role Tab
+  const filteredCases = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase().replace(/^#/, "");
+    return cases.filter((c) => {
+      if (roleFilter === "mine" && c.identity.caseRole !== "authored_pr") return false;
+      if (roleFilter === "coauthored" && c.identity.caseRole !== "coauthored_pr") return false;
+      if (roleFilter === "reviewed" && c.identity.caseRole !== "reviewed_pr") return false;
+      if (roleFilter === "issue" && c.identity.caseRole !== "issue_work") return false;
+
+      if (!q) return true;
+      const numMatch = String(c.identity.number).includes(q);
+      const prMatch = c.prFacts.binding ? String(c.prFacts.binding.number).includes(q) : false;
+      const titleMatch = c.identity.title.toLowerCase().includes(q);
+      const authorMatch = (c.identity.prAuthor ?? "").toLowerCase().includes(q.replace(/^@/, ""));
+      const ownerMatch = c.activeOwner.shortLabel.toLowerCase().includes(q);
+      return numMatch || prMatch || titleMatch || authorMatch || ownerMatch;
+    });
+  }, [cases, roleFilter, searchQuery]);
+
   const activeCase: WorkCaseView | null = useMemo(() => {
-    if (cases.length === 0) return null;
-    return cases.find((c) => c.identity.caseKey === selectedKey) ?? cases[0] ?? null;
-  }, [cases, selectedKey]);
+    if (filteredCases.length === 0) return null;
+    return filteredCases.find((c) => c.identity.caseKey === selectedKey) ?? filteredCases[0] ?? null;
+  }, [filteredCases, selectedKey]);
 
   const yourTurnCount = cases.filter((c) => c.urgency === "your_turn").length;
   const waitingCount = cases.filter((c) => c.urgency === "waiting").length;
   const totalPausedCount = cases.reduce((acc, c) => acc + c.pausedOwners.length, 0);
 
   const dispatchIntent = (partial: Omit<IntentMessage, "intentId" | "caseKey">) => {
-    if (!activeCase) return;
-    setBusy(true);
+    if (!activeCase || inFlight) return;
+    beginFlight();
     setActionsMenuOpen(false);
     bridge.send({
       type: "intent.dispatch",
@@ -177,10 +299,9 @@ export function App(): JSX.Element {
 
   const handleCopyText = (text: string, label: string) => {
     bridge.send({ type: "clipboard.writeText", text, label });
-    setToast({ kind: "ok", text: `${label} panoya kopyalandı.` });
+    showToast("ok", `${label} panoya kopyalandı.`);
   };
 
-  // Derive current case's selected publications & fix prompt defaults
   const caseKey = activeCase?.identity.caseKey ?? "";
   const defaultPubIds = useMemo(() => {
     const pubs = activeCase?.responseStage.publications ?? [];
@@ -205,7 +326,7 @@ export function App(): JSX.Element {
   const freeChatValue = freeChatByCase[caseKey] ?? "";
 
   const handlePrimaryCta = () => {
-    if (!activeCase?.primaryAction || busy) return;
+    if (!activeCase?.primaryAction || inFlight) return;
     const act = activeCase.primaryAction;
 
     if (act.actionId === "prepare_ci_approval_request" && activeCase.responseStage.ciApprovalNote) {
@@ -220,7 +341,11 @@ export function App(): JSX.Element {
       return;
     }
 
-    if (act.actionId === "stand_down_duplicate" || act.actionId === "resolve_guided_decision") {
+    if (
+      act.actionId === "stand_down_duplicate" ||
+      act.actionId === "resolve_guided_decision" ||
+      act.actionId === "inspect_reviewed_pr_updates"
+    ) {
       dispatchIntent({
         actionId: act.actionId,
         selectedOptionId,
@@ -253,7 +378,7 @@ export function App(): JSX.Element {
 
   const handleFreeChatSubmit = (e?: Event) => {
     e?.preventDefault();
-    if (!activeCase || busy) return;
+    if (!activeCase || inFlight) return;
     const trimmed = freeChatValue.trim();
     if (!trimmed && activeCase.contextAttachments.length === 0) return;
     dispatchIntent({
@@ -267,6 +392,10 @@ export function App(): JSX.Element {
     setActionsMenuOpen(false);
     if (sec.actionId === "consult_peer_agent") {
       setConsultOpen(true);
+      return;
+    }
+    if (sec.actionId === "draft_reviewer_verdict" || sec.actionId === "dismiss_reviewed_pr") {
+      dispatchIntent({ actionId: sec.actionId });
       return;
     }
     if (sec.actionId === "transfer_ownership" || sec.actionId === "start_robo_work") {
@@ -285,6 +414,10 @@ export function App(): JSX.Element {
       setClosureModalOpen(true);
     }
   };
+
+  const activeRoleMeta = activeCase
+    ? describeCaseRole(activeCase.identity.caseRole, activeCase.identity.prAuthor)
+    : null;
 
   return (
     <div
@@ -307,14 +440,20 @@ export function App(): JSX.Element {
               <span>{waitingCount} Beklemede</span>
             </span>
           ) : null}
+          {roleCounts.reviewed > 0 ? (
+            <span className="pill-stat tone-reviewer">
+              <Icon name="eye" size={12} />
+              <span>{roleCounts.reviewed} İncelediğim</span>
+            </span>
+          ) : null}
           <span className="pill-stat tone-neutral">
             <Icon name="pause" size={12} />
             <span>{totalPausedCount} Askıda</span>
           </span>
           {activeCase && activeCase.telemetry.consultationTurnCount > 0 ? (
             <span
-              className="pill-stat tone-neutral"
-              title="Yan danışma sayacı (danışma yalnızca İşlemler menüsünden açılır)"
+              className="pill-stat tone-ok"
+              title="Kayıtlı yan danışma turu (danışma İşlemler ▾ menüsünden açılır)"
             >
               <Icon name="consult" size={12} />
               <span>Danışma: {activeCase.telemetry.consultationTurnCount} tur</span>
@@ -345,10 +484,11 @@ export function App(): JSX.Element {
             aria-label="Görünüm teması"
             className="ctrl-select"
             value={theme}
-            onChange={(e) => setTheme((e.target as HTMLSelectElement).value as ThemeMode)}
+            onChange={(e) => setTheme((e.target as HTMLSelectElement).value as HostThemeId)}
           >
-            <option value="light">Açık Tema</option>
-            <option value="dark">Koyu Tema</option>
+            <option value="obsidian">Tema: Obsidian Kokpit</option>
+            <option value="cyberpunk">Tema: Cyberpunk // Neon</option>
+            <option value="light">Tema: Polar Aydınlık</option>
           </select>
 
           <label htmlFor="palette-select" className="sr-only">
@@ -362,7 +502,7 @@ export function App(): JSX.Element {
             onChange={(e) => setPalette((e.target as HTMLSelectElement).value as PaletteMode)}
           >
             <option value="std">Palet: Standart</option>
-            <option value="cb">Palet: Renk Körlüğü (Mavi/Kehribar)</option>
+            <option value="cb">Palet: Renk Körlüğü</option>
             <option value="mono">Palet: Yüksek Kontrast</option>
           </select>
 
@@ -391,78 +531,131 @@ export function App(): JSX.Element {
         </div>
       </header>
 
-      {toast ? (
-        <div
-          className={`status-toast ${toast.kind === "ok" ? "tone-ok" : "tone-err"}`}
-          role="status"
-          aria-live="polite"
-        >
-          <span>
-            <Icon name={toast.kind === "ok" ? "check" : "alert"} size={13} /> {toast.text}
-          </span>
-          <button
-            type="button"
-            className="chip-remove-btn"
-            aria-label="Durum bildirimini kapat"
-            onClick={() => setToast(null)}
-          >
-            <Icon name="close" size={12} />
-          </button>
-        </div>
-      ) : null}
-
       <div className="workspace-body">
-        {/* LAYER 2: Case Pulse Rail (196px horizontal in Compact 440 DIP; vertical span 3 in Wide) */}
-        <nav className="case-rail" aria-label="Vaka akışı">
-          <div className="case-rail-header">
-            <span>Vaka Akışı</span>
-            <span className="mono">{cases.length}</span>
-          </div>
-          {cases.map((c) => {
-            const isSelected = activeCase?.identity.caseKey === c.identity.caseKey;
-            const kindTag = c.prFacts.binding
-              ? `PR #${c.prFacts.binding.number}`
-              : c.identity.originKind === "pull_request"
-                ? `PR #${c.identity.number}`
-                : `Issue #${c.identity.number}`;
-            return (
+        {/* LAYER 2: Case Pulse Rail + Instant Search (#202096) + Role Filters */}
+        <nav className="case-rail" aria-label="Vaka akışı ve filtreleme">
+          <div className="rail-toolbar">
+            <div className="search-box-wrap">
+              <span className="search-icon-slot">
+                <Icon name="search" size={13} />
+              </span>
+              <label htmlFor="case-search-input" className="sr-only">
+                PR veya Issue numarası, başlık ya da yazar ara
+              </label>
+              <input
+                id="case-search-input"
+                type="search"
+                className="rail-search-input"
+                placeholder="#202096, #198572, başlık veya @yazar ara…"
+                value={searchQuery}
+                onInput={(e) => setSearchQuery((e.target as HTMLInputElement).value)}
+              />
+              {searchQuery ? (
+                <button
+                  type="button"
+                  className="rail-search-clear"
+                  aria-label="Aramayı temizle"
+                  onClick={() => setSearchQuery("")}
+                >
+                  <Icon name="close" size={12} />
+                </button>
+              ) : null}
+            </div>
+
+            <div className="role-filter-row" role="group" aria-label="Vaka sahiplik rolü filtresi">
               <button
-                key={c.identity.caseKey}
                 type="button"
-                className="case-card"
-                aria-current={isSelected ? "true" : undefined}
-                onClick={() => {
-                  setSelectedKey(c.identity.caseKey);
-                  setActionsMenuOpen(false);
-                  bridge.send({ type: "cases.select", caseKey: c.identity.caseKey });
-                }}
+                className="filter-tab"
+                aria-pressed={roleFilter === "all"}
+                onClick={() => setRoleFilter("all")}
               >
-                <div className="case-card-top">
-                  <span className="mono">{kindTag}</span>
-                  <span>
-                    <Icon
-                      name={
-                        c.urgency === "archived"
-                          ? "archive"
-                          : c.urgency === "waiting"
-                            ? "clock"
-                            : "dot"
-                      }
-                      size={11}
-                    />{" "}
-                    {c.activeOwner.shortLabel}
-                  </span>
-                </div>
-                <div className="case-card-title">{c.identity.title}</div>
-                <div className="case-card-meta">
-                  <span>{c.activeDomainLabel}</span>
-                  {c.pausedOwners.length > 0 ? (
-                    <span className="mono">· ⏸ {c.pausedOwners.length}</span>
-                  ) : null}
-                </div>
+                Tümü ({roleCounts.all})
               </button>
-            );
-          })}
+              <button
+                type="button"
+                className="filter-tab"
+                aria-pressed={roleFilter === "mine"}
+                onClick={() => setRoleFilter("mine")}
+              >
+                Benim ({roleCounts.mine})
+              </button>
+              <button
+                type="button"
+                className="filter-tab"
+                aria-pressed={roleFilter === "coauthored"}
+                onClick={() => setRoleFilter("coauthored")}
+              >
+                Ortak ({roleCounts.coauthored})
+              </button>
+              <button
+                type="button"
+                className="filter-tab"
+                aria-pressed={roleFilter === "reviewed"}
+                onClick={() => setRoleFilter("reviewed")}
+              >
+                İncelediğim ({roleCounts.reviewed})
+              </button>
+              <button
+                type="button"
+                className="filter-tab"
+                aria-pressed={roleFilter === "issue"}
+                onClick={() => setRoleFilter("issue")}
+              >
+                Issue ({roleCounts.issue})
+              </button>
+            </div>
+          </div>
+
+          <div
+            className="case-rail-cards"
+            onWheel={(e) => {
+              if (layoutMode === "compact" && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+                (e.currentTarget as HTMLDivElement).scrollLeft += e.deltaY;
+              }
+            }}
+          >
+            {filteredCases.map((c) => {
+              const isSelected = activeCase?.identity.caseKey === c.identity.caseKey;
+              const kindTag = c.prFacts.binding
+                ? `PR #${c.prFacts.binding.number}`
+                : c.identity.originKind === "pull_request"
+                  ? `PR #${c.identity.number}`
+                  : `Issue #${c.identity.number}`;
+              const roleMeta = describeCaseRole(c.identity.caseRole, c.identity.prAuthor);
+              return (
+                <button
+                  key={c.identity.caseKey}
+                  type="button"
+                  className="case-card"
+                  aria-current={isSelected ? "true" : undefined}
+                  onClick={() => {
+                    setSelectedKey(c.identity.caseKey);
+                    setActionsMenuOpen(false);
+                    bridge.send({ type: "cases.select", caseKey: c.identity.caseKey });
+                  }}
+                >
+                  <div className="case-card-top">
+                    <span className="mono">{kindTag}</span>
+                    <span className={`role-micro-tag ${roleMeta.tone}`}>
+                      {roleMeta.isReviewer ? <Icon name="eye" size={10} /> : null}
+                      <span>{roleMeta.label}</span>
+                    </span>
+                  </div>
+                  <div className="case-card-title">{c.identity.title}</div>
+                  <div className="case-card-meta">
+                    <span>{c.activeOwner.shortLabel}</span>
+                    <span>· {c.activeDomainLabel}</span>
+                    {c.pausedOwners.length > 0 ? (
+                      <span className="mono">· ⏸ {c.pausedOwners.length}</span>
+                    ) : null}
+                    {c.telemetry.consultationTurnCount > 0 ? (
+                      <span className="mono">· Danışma:{c.telemetry.consultationTurnCount}</span>
+                    ) : null}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
         </nav>
 
         {/* CENTER COLUMN: Layer 3 (Ownership Spine) + Layer 4A (Turn Stage) + Layer 4B (Sticky Dock) */}
@@ -472,6 +665,13 @@ export function App(): JSX.Element {
             <section className="ownership-spine" aria-label="Egemen sahiplik omurgası">
               <div className="spine-row-main">
                 <div className="owner-badges">
+                  {activeRoleMeta ? (
+                    <span className={`owner-capsule ${activeRoleMeta.tone}`}>
+                      <Icon name={activeRoleMeta.isReviewer ? "eye" : "pr"} size={12} />
+                      <span>{activeRoleMeta.label}</span>
+                    </span>
+                  ) : null}
+
                   <span
                     className={`owner-capsule ${
                       activeCase.activeOwner.kind === "unassigned" ? "tone-warn" : "tone-ok"
@@ -553,7 +753,11 @@ export function App(): JSX.Element {
               </div>
 
               <div className="spine-telemetry-row">
-                <span className="meta-chip mono">{activeCase.ownershipEnvelopeBadge}</span>
+                <span className="meta-chip mono">
+                  {activeCase.identity.caseRole === "reviewed_pr"
+                    ? "İnceleyici zarfı: Dal mutasyonu / push kilitli"
+                    : activeCase.ownershipEnvelopeBadge}
+                </span>
                 <span className={`pill-stat ${ciToneClass(activeCase.telemetry.ciSummary)}`}>
                   {activeCase.telemetry.ciSummary}
                 </span>
@@ -648,12 +852,18 @@ export function App(): JSX.Element {
                   <button
                     type="button"
                     className="btn-primary-cta"
-                    disabled={busy}
+                    disabled={visualBusy}
                     onClick={handlePrimaryCta}
                   >
                     <span className="cta-verb">
                       <Icon
-                        name={activeCase.primaryAction.mutatesGitHub ? "pr" : "check"}
+                        name={
+                          activeCase.identity.caseRole === "reviewed_pr"
+                            ? "eye"
+                            : activeCase.primaryAction.mutatesGitHub
+                              ? "pr"
+                              : "check"
+                        }
                         size={15}
                       />
                       <span>{activeCase.primaryAction.verb}</span>
@@ -719,7 +929,7 @@ export function App(): JSX.Element {
                     type="submit"
                     className="btn-send-chat"
                     disabled={
-                      busy ||
+                      visualBusy ||
                       (!freeChatValue.trim() && activeCase.contextAttachments.length === 0)
                     }
                   >
@@ -732,7 +942,7 @@ export function App(): JSX.Element {
         ) : (
           <main className="stage-column">
             <div className="turn-scroll-stage">
-              <p>Görüntülenecek vaka bulunamadı.</p>
+              <p>Filtreyle eşleşen vaka bulunamadı.</p>
             </div>
           </main>
         )}
@@ -742,7 +952,7 @@ export function App(): JSX.Element {
           <aside className="consult-inline-pane" aria-label="İzole yan danışma paneli">
             <ConsultationDrawerContent
               caseView={activeCase}
-              busy={busy}
+              busy={visualBusy}
               onClose={() => setConsultOpen(false)}
               onAskPeer={(q) =>
                 dispatchIntent({ actionId: "consult_peer_agent", messageText: q })
@@ -759,6 +969,27 @@ export function App(): JSX.Element {
         ) : null}
       </div>
 
+      {/* Floating Non-Shifting Status Toast */}
+      {toast ? (
+        <div
+          className={`status-toast ${toast.kind === "ok" ? "tone-ok" : "tone-err"}`}
+          role="status"
+          aria-live="polite"
+        >
+          <span>
+            <Icon name={toast.kind === "ok" ? "check" : "alert"} size={13} /> {toast.text}
+          </span>
+          <button
+            type="button"
+            className="chip-remove-btn"
+            aria-label="Durum bildirimini kapat"
+            onClick={() => setToast(null)}
+          >
+            <Icon name="close" size={12} />
+          </button>
+        </div>
+      ) : null}
+
       {/* LAYER 5 (Compact 440 DIP Bottom Sheet): Isolated Side Consultation Dialog */}
       {activeCase ? (
         <FocusDialog
@@ -770,7 +1001,7 @@ export function App(): JSX.Element {
         >
           <ConsultationDrawerContent
             caseView={activeCase}
-            busy={busy}
+            busy={visualBusy}
             onClose={() => setConsultOpen(false)}
             onAskPeer={(q) =>
               dispatchIntent({ actionId: "consult_peer_agent", messageText: q })
@@ -810,7 +1041,7 @@ export function App(): JSX.Element {
               <button
                 type="button"
                 className="btn-send-chat"
-                disabled={busy}
+                disabled={visualBusy}
                 onClick={() => {
                   setTransferModalOpen(false);
                   dispatchIntent({ actionId: "transfer_ownership" });
@@ -857,7 +1088,7 @@ export function App(): JSX.Element {
                 <button
                   type="button"
                   className="btn-ghost"
-                  disabled={busy}
+                  disabled={visualBusy}
                   onClick={() => {
                     setPausedModalOpen(false);
                     dispatchIntent({ actionId: "resume_paused_owner", pausedId: p.pausedId });
@@ -892,7 +1123,7 @@ export function App(): JSX.Element {
               <button
                 type="button"
                 className="btn-send-chat"
-                disabled={busy}
+                disabled={visualBusy}
                 onClick={() => {
                   setClosureModalOpen(false);
                   dispatchIntent({

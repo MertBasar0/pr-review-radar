@@ -2,12 +2,15 @@ export type OwnerKind = "unassigned" | "local" | "robo";
 
 export type OwnerConstraint = "unassigned" | "local" | "robo" | "active_owner" | "any";
 
+export type CaseRole = "authored_pr" | "coauthored_pr" | "reviewed_pr" | "issue_work";
+
 export type DomainId =
   | "intake"
   | "collaboration"
   | "recovery"
   | "verification"
-  | "pull_request";
+  | "pull_request"
+  | "external_review";
 
 export type ResponseMode =
   | "free_conversation"
@@ -41,7 +44,10 @@ export type ActionId =
   | "resolve_conflict_with_owner"
   | "address_review_feedback"
   | "approve_publications"
-  | "archive_and_clean";
+  | "archive_and_clean"
+  | "inspect_reviewed_pr_updates"
+  | "draft_reviewer_verdict"
+  | "dismiss_reviewed_pr";
 
 export const ALLOWED_INTENT_ACTIONS: ReadonlySet<ActionId> = new Set<ActionId>([
   "claim_and_start_local",
@@ -68,6 +74,9 @@ export const ALLOWED_INTENT_ACTIONS: ReadonlySet<ActionId> = new Set<ActionId>([
   "address_review_feedback",
   "approve_publications",
   "archive_and_clean",
+  "inspect_reviewed_pr_updates",
+  "draft_reviewer_verdict",
+  "dismiss_reviewed_pr",
 ]);
 
 export interface WorkIdentity {
@@ -75,6 +84,8 @@ export interface WorkIdentity {
   repo: string;
   number: number;
   originKind: "issue" | "pull_request";
+  caseRole: CaseRole;
+  prAuthor?: string | null;
   title: string;
   url?: string;
 }
