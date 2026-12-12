@@ -287,7 +287,8 @@ public partial class MainWindow : Window
     {
         double w = ActualWidth > 0 ? ActualWidth : Width;
         string modeLabel = w < LayoutModeController.ThresholdDip ? "Kompakt" : "Stüdyo";
-        ModeBadgeText.Text = $"{modeLabel} · {Math.Round(w)} DIP";
+        string envTag = _options.LiveMutations ? "CANLI" : "DENEME";
+        ModeBadgeText.Text = $"{envTag} · {modeLabel} · {Math.Round(w)} DIP";
     }
 
     private void ToggleWindowVisibility()

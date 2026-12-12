@@ -169,6 +169,49 @@ export class WorkCaseStore {
     return imported;
   }
 
+  /**
+   * Live state synchronization: imports newly discovered PRs and updates live Git/worktree/PR facts
+   * on existing cases while preserving Odak Sahnesi operator turns, paused owners, context chips,
+   * and explicit archive decisions stored in SQLite.
+   */
+  async syncFromLegacyHudRoot(hudRoot: string): Promise<WorkCase[]> {
+    const freshList = await readLegacyHudState(hudRoot);
+    const merged: WorkCase[] = [];
+
+    for (const fresh of freshList) {
+      const existing = this.getCase(fresh.identity.caseKey);
+      if (!existing) {
+        merged.push(fresh);
+        continue;
+      }
+
+      // Refresh live Git worktree & PR status while preserving active SQLite ownership/turns/archive state
+      existing.identity.title = fresh.identity.title || existing.identity.title;
+      existing.identity.caseRole = fresh.identity.caseRole;
+      existing.identity.prAuthor = fresh.identity.prAuthor ?? existing.identity.prAuthor;
+      existing.prFacts = { ...fresh.prFacts };
+
+      if (fresh.gitFacts.worktreePath && !existing.gitFacts.worktreePath) {
+        existing.gitFacts.worktreePath = fresh.gitFacts.worktreePath;
+        existing.gitFacts.externalWorktree = fresh.gitFacts.externalWorktree;
+      }
+      if (fresh.gitFacts.candidateSha) {
+        existing.gitFacts.candidateSha = fresh.gitFacts.candidateSha;
+      }
+      if (existing.ownership.isUnassigned() && !fresh.ownership.isUnassigned()) {
+        existing.ownership.activeOwner = { ...fresh.ownership.activeOwner };
+      }
+      if (fresh.prFacts.state === "merged" || fresh.prFacts.state === "closed") {
+        existing.archived = true;
+      }
+
+      merged.push(existing);
+    }
+
+    this.upsertMany(merged);
+    return this.listCases({ includeArchived: true });
+  }
+
   close(): void {
     this.db.close();
   }

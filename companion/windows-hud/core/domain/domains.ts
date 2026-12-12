@@ -87,10 +87,14 @@ export class VerificationDomain extends WorkDomain {
 
   isApplicable(work: WorkCase): boolean {
     if (work.archived || work.ownership.isUnassigned()) return false;
+    const hasUnpushedUncheckedCandidate =
+      Boolean(work.gitFacts.candidateSha) &&
+      work.gitFacts.candidateSha !== work.prFacts.headSha &&
+      work.gitFacts.checks.length === 0;
     return (
       work.gitFacts.scopeDriftDetected ||
       work.gitFacts.checks.some((c) => c.exitCode !== null && c.exitCode !== 0) ||
-      (Boolean(work.gitFacts.candidateSha) && work.gitFacts.checks.length === 0) ||
+      hasUnpushedUncheckedCandidate ||
       work.prFacts.needsExternalProof
     );
   }

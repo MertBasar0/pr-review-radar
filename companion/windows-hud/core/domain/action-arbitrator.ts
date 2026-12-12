@@ -83,10 +83,12 @@ function defaultDuplicateOptions(duplicatePrNumber: number): DecisionOptionSpec[
  *   strictly in `secondaryActions`.
  */
 export class ActionArbitrator {
+  readonly roboAvailable: boolean;
   private readonly catalog: ReadonlyMap<ActionId, WorkAction>;
   private readonly domains: readonly WorkDomain[];
 
-  constructor() {
+  constructor(opts: { roboAvailable?: boolean } = {}) {
+    this.roboAvailable = opts.roboAvailable ?? true;
     this.catalog = buildActionCatalog();
     this.domains = createOrderedDomains();
   }
@@ -156,9 +158,26 @@ export class ActionArbitrator {
       }
     }
 
-    const primaryAction = chosenAction
+    let primaryAction = chosenAction
       ? chosenAction.toPrimaryCtaView(work, proposal, guardOverrodeProposal)
       : null;
+
+    // Product Doctrine gate: when team server / roboclaw is unavailable, never dead-end a legacy Robo-owned case
+    // on a Robo dispatch CTA; offer 1-click takeover to local workspace while preserving Robo as Paused.
+    if (!this.roboAvailable && !work.archived && work.ownership.activeOwner.kind === "robo") {
+      primaryAction = {
+        actionId: "transfer_ownership",
+        domainId: activeDomain.domainId,
+        verb: "Yerel çalışma dizinine devral",
+        detail: `PR #${work.prFacts.binding?.number ?? work.identity.number} · Robo erişimi kapalı (önceki kayıt Paused korunur)`,
+        rationale:
+          "Takım sunucusu / roboclaw erişimi kapalı olduğu için uzak Robo oturumuna mesaj gönderilmez; işi kayıpsız olarak yerel çalışma dizinine devralın.",
+        requiredOwner: "active_owner",
+        responseMode: "draft_approval",
+        mutatesGitHub: false,
+        guardOverrodeProposal: true,
+      };
+    }
 
     const responseStage = this.buildResponseStage(work, primaryAction, proposal);
     const legalActionIds: ActionId[] = [
@@ -226,7 +245,11 @@ export class ActionArbitrator {
     if (work.archived) return items;
 
     if (work.identity.caseRole === "reviewed_pr") {
-      const peerKind = work.ownership.activeOwner.kind === "robo" ? "local" : "robo";
+      const peerKind = !this.roboAvailable
+        ? "local"
+        : work.ownership.activeOwner.kind === "robo"
+          ? "local"
+          : "robo";
       items.push(
         {
           actionId: "consult_peer_agent",
@@ -253,22 +276,32 @@ export class ActionArbitrator {
 
     const ownerKind = work.ownership.activeOwner.kind;
     if (ownerKind === "local") {
-      items.push(
-        {
+      if (this.roboAvailable) {
+        items.push(
+          {
+            actionId: "consult_peer_agent",
+            label: "Robo'ya danış",
+            description: "İzole yan çekmecede açılır; işin aktif yerel sahibi değişmez.",
+            category: "consult",
+            targetPeerKind: "robo",
+          },
+          {
+            actionId: "transfer_ownership",
+            label: "Robo'ya devret…",
+            description: "Mevcut yerel oturum silinmez; Paused (askıda) olarak bekler ve sahiplik devredilir.",
+            category: "transfer",
+            targetPeerKind: "robo",
+          },
+        );
+      } else {
+        items.push({
           actionId: "consult_peer_agent",
-          label: "Robo'ya danış",
-          description: "İzole yan çekmecede açılır; işin aktif yerel sahibi değişmez.",
+          label: "Yerel akran ajana danış",
+          description: "Robo erişimi kapalıdır; izole yan danışma yerel akran ajan üzerinden yürütülür.",
           category: "consult",
-          targetPeerKind: "robo",
-        },
-        {
-          actionId: "transfer_ownership",
-          label: "Robo'ya devret…",
-          description: "Mevcut yerel oturum silinmez; Paused (askıda) olarak bekler ve sahiplik devredilir.",
-          category: "transfer",
-          targetPeerKind: "robo",
-        },
-      );
+          targetPeerKind: "local",
+        });
+      }
     } else if (ownerKind === "robo") {
       items.push(
         {
@@ -287,25 +320,36 @@ export class ActionArbitrator {
         },
       );
     } else {
-      items.push(
-        {
-          actionId: "start_robo_work",
-          label: "Robo ile başlat…",
-          description: "İşi yerel ajan yerine uzak Robo oturumu sahipliğinde başlatır.",
-          category: "transfer",
-          targetPeerKind: "robo",
-        },
-        {
+      if (this.roboAvailable) {
+        items.push(
+          {
+            actionId: "start_robo_work",
+            label: "Robo ile başlat…",
+            description: "İşi yerel ajan yerine uzak Robo oturumu sahipliğinde başlatır.",
+            category: "transfer",
+            targetPeerKind: "robo",
+          },
+          {
+            actionId: "consult_peer_agent",
+            label: "Sahiplenmeden Robo'ya danış",
+            description: "Sahiplik atamadan salt-okunur ön değerlendirme alır.",
+            category: "consult",
+            targetPeerKind: "robo",
+          },
+        );
+      } else {
+        items.push({
           actionId: "consult_peer_agent",
-          label: "Sahiplenmeden Robo'ya danış",
-          description: "Sahiplik atamadan salt-okunur ön değerlendirme alır.",
+          label: "Sahiplenmeden yerel ajana danış",
+          description: "Sahiplik atamadan yerel ajanla salt-okunur ön değerlendirme alır.",
           category: "consult",
-          targetPeerKind: "robo",
-        },
-      );
+          targetPeerKind: "local",
+        });
+      }
     }
 
     for (const paused of work.ownership.pausedOwners) {
+      if (!this.roboAvailable && paused.owner.kind === "robo") continue;
       items.push({
         actionId: "resume_paused_owner",
         label: `Askıdaki oturuma geri dön (${paused.owner.shortLabel})`,
@@ -577,8 +621,16 @@ export class ActionArbitrator {
     }
 
     if (intent.actionId === "consult_peer_agent") {
-      const peerKind = work.ownership.activeOwner.kind === "robo" ? "local" : "robo";
-      const thread = work.ownership.openConsultation({ peerKind, now });
+      const peerKind = !this.roboAvailable
+        ? "local"
+        : work.ownership.activeOwner.kind === "robo"
+          ? "local"
+          : "robo";
+      const thread = work.ownership.openConsultation({
+        peerKind,
+        ...(peerKind === "local" ? { targetId: "local-peer-consult", peerLabel: "Yerel Akran Ajan (İzole Danışma)" } : {}),
+        now,
+      });
       if (intent.messageText?.trim()) {
         work.ownership.appendConsultationTurn(
           thread.consultId,
@@ -624,6 +676,12 @@ export class ActionArbitrator {
               handoffId: `hoff_local_${intent.intentId}`,
               turnNumber: 1,
             });
+      if (!this.roboAvailable && nextOwner.kind === "robo") {
+        throw Object.assign(
+          new Error("Takım sunucusu / roboclaw erişimi kapalı olduğu için Robo oturumuna devir yapılamaz."),
+          { code: "ROBO_UNAVAILABLE" },
+        );
+      }
       work.transferOwnership(nextOwner, "Kullanıcı onayıyla açık sahiplik devri yapıldı.", now);
       return {
         ok: true,

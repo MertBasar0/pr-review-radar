@@ -154,6 +154,7 @@ export interface CheckRunEvidence {
 
 export interface GitWorkspaceFacts {
   worktreePath: string | null;
+  externalWorktree?: boolean; // true for user/Antigravity/Codex worktrees outside state/worktrees/ (never deleted on cleanup!)
   candidateSha: string | null;
   baseSha: string | null;
   branch: string | null;

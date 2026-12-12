@@ -10,6 +10,9 @@ internal sealed class HostOptions
     public string SidecarScriptPath { get; init; } = string.Empty;
     public string DatabasePath { get; init; } = string.Empty;
     public string? ImportLegacyRoot { get; init; }
+    public string? SyncSourceRoot { get; init; }
+    public bool LiveMutations { get; init; }
+    public bool RoboAvailable { get; init; } = true;
     public bool SeedDemoIfEmpty { get; init; } = true;
     public string InitialLayoutMode { get; init; } = "compact";
     public bool InitialTopmost { get; init; } = true;
@@ -24,7 +27,10 @@ internal sealed class HostOptions
         string? explicitHudRoot = null;
         string? explicitDb = null;
         string? explicitLegacy = null;
+        string? explicitSyncSource = null;
         bool hasExplicitLegacy = false;
+        bool liveMutations = false;
+        bool roboAvailable = true;
         bool seedDemo = true;
         string mode = "compact";
         bool topmost = true;
@@ -52,6 +58,16 @@ internal sealed class HostOptions
                 case "--no-import-legacy":
                     explicitLegacy = null;
                     hasExplicitLegacy = true;
+                    break;
+                case "--sync-source" when i + 1 < args.Length:
+                    explicitSyncSource = Path.GetFullPath(args[++i]);
+                    break;
+                case "--live-mutations":
+                    liveMutations = true;
+                    break;
+                case "--robo-available" when i + 1 < args.Length:
+                    string rv = args[++i].Trim().ToLowerInvariant();
+                    roboAvailable = rv != "false" && rv != "0" && rv != "no" && rv != "off";
                     break;
                 case "--no-seed-demo":
                     seedDemo = false;
@@ -100,6 +116,9 @@ internal sealed class HostOptions
             SidecarScriptPath = sidecarScript,
             DatabasePath = dbPath,
             ImportLegacyRoot = legacyRoot,
+            SyncSourceRoot = explicitSyncSource ?? legacyRoot,
+            LiveMutations = liveMutations && !smokeTest,
+            RoboAvailable = roboAvailable,
             SeedDemoIfEmpty = seedDemo,
             InitialLayoutMode = mode,
             InitialTopmost = topmost,

@@ -297,6 +297,7 @@ export function buildActionCatalog(): ReadonlyMap<ActionId, WorkAction> {
         !w.ownership.isUnassigned() &&
         !w.archived &&
         Boolean(w.gitFacts.candidateSha) &&
+        w.gitFacts.candidateSha !== w.prFacts.headSha &&
         w.gitFacts.checks.length === 0,
       describePrimary: (w) => ({
         verb: "Bağımsız doğrulamayı çalıştır",
@@ -474,7 +475,15 @@ export function buildActionCatalog(): ReadonlyMap<ActionId, WorkAction> {
       canExecute: (w) =>
         !w.archived && (!w.ownership.isUnassigned() || w.identity.caseRole === "reviewed_pr"),
       describePrimary: (w, proposal) => {
-        const count = proposal?.publications?.filter((p) => p.selected).length ?? proposal?.publications?.length ?? 1;
+        const drafted = proposal?.publications?.filter((p) => p.selected).length ?? proposal?.publications?.length ?? 0;
+        if (drafted === 0 && w.prFacts.binding) {
+          return {
+            verb: "PR dalı güncel · Takip notu gönder",
+            detail: `PR #${w.prFacts.binding.number} HEAD hizalı · İsteğe bağlı yorum / @clawsweeper`,
+            rationale: "Yerel çalışma dizini ile PR dalı hizalı; ek push gerekmiyor. Onaylı yorum gönderebilir veya alttan serbest mesaj yazabilirsiniz.",
+          };
+        }
+        const count = drafted || 1;
         return {
           verb: "Taslakları onayla & yayınla",
           detail: `${count} doğrulanmış GitHub işlemi · #${w.prFacts.binding?.number ?? w.identity.number}`,

@@ -119,13 +119,21 @@ internal sealed class MessageBroker
         switch (msgType)
         {
             case "scene.ready":
+                if (root.TryGetProperty("includeArchived", out JsonElement readyIncEl) &&
+                    (readyIncEl.ValueKind == JsonValueKind.True || readyIncEl.ValueKind == JsonValueKind.False))
+                {
+                    _includeArchived = readyIncEl.GetBoolean();
+                }
+                await BroadcastFullStateAsync(resync: false).ConfigureAwait(false);
+                break;
+
             case "cases.refresh":
                 if (root.TryGetProperty("includeArchived", out JsonElement incEl) &&
                     (incEl.ValueKind == JsonValueKind.True || incEl.ValueKind == JsonValueKind.False))
                 {
                     _includeArchived = incEl.GetBoolean();
                 }
-                await BroadcastFullStateAsync().ConfigureAwait(false);
+                await BroadcastFullStateAsync(resync: true).ConfigureAwait(false);
                 break;
 
             case "cases.select":
@@ -178,12 +186,12 @@ internal sealed class MessageBroker
         }
     }
 
-    public async Task BroadcastFullStateAsync(string? lastError = null)
+    public async Task BroadcastFullStateAsync(string? lastError = null, bool resync = false)
     {
         try
         {
             using JsonDocument rpcDoc = await _sidecar
-                .CallAsync("cases.list", new { includeArchived = _includeArchived })
+                .CallAsync("cases.list", new { includeArchived = _includeArchived, resync })
                 .ConfigureAwait(false);
 
             if (rpcDoc.RootElement.TryGetProperty("error", out JsonElement errEl))

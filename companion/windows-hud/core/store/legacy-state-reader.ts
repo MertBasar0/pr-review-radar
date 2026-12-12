@@ -10,6 +10,11 @@ import type {
   PullRequestFacts,
 } from "../../contracts/types.ts";
 import { canonicalCaseKey } from "../../contracts/types.ts";
+import {
+  discoverLocalWorktrees,
+  isHudManagedWorktreePath,
+  matchWorktreeForPr,
+} from "../adapters/local-worktree-discovery.ts";
 import { createUnassignedOwner, OwnershipState } from "../domain/ownership-state.ts";
 import { defaultBridgeFacts, defaultGitFacts, defaultPrFacts, WorkCase } from "../domain/work-case.ts";
 
@@ -129,6 +134,9 @@ export async function readLegacyHudState(hudRoot: string): Promise<WorkCase[]> {
 
   const config = asObj(await readJsonSafe(path.join(stateDir, "config.json")));
   const viewerHandle = normalizeHandle(config?.viewerHandle);
+  const localRepoPath =
+    asStr(asObj(config?.handoff)?.localRepoPath) ?? asStr(asObj(config?.watch)?.localRepoPath);
+  const discoveredWorktrees = await discoverLocalWorktrees(localRepoPath, hudRoot);
   const defaultRepo =
     asStr(asObj(config?.watch)?.repo) ??
     (Array.isArray(config?.repositories) ? asStr(config.repositories[0]) : null) ??
@@ -822,6 +830,44 @@ export async function readLegacyHudState(hudRoot: string): Promise<WorkCase[]> {
       caseRole = boundPrNum ? "authored_pr" : "issue_work";
     }
 
+    // Auto-bind real local Git worktrees opened directly via Antigravity / Codex outside the HUD!
+    const matchedExternalWt =
+      caseRole !== "reviewed_pr"
+        ? matchWorktreeForPr(
+            discoveredWorktrees,
+            prFacts.binding?.branch ?? null,
+            prFacts.headSha ?? null,
+            boundPrNum ?? number,
+          )
+        : null;
+
+    if (activeOwner.kind === "unassigned" && matchedExternalWt) {
+      const folderName = path.basename(matchedExternalWt.worktreePath);
+      activeOwner = {
+        kind: "local",
+        provider: "local-worktree",
+        targetId: "local-worktree",
+        label: `Yerel Çalışma Dizini · ${folderName}`,
+        shortLabel: `Yerel · ${folderName}`,
+        handoffId: null,
+        requestId: null,
+        turnId: null,
+        turnNumber: 1,
+        maxTurns: null,
+        worktreePath: matchedExternalWt.worktreePath,
+        remoteSessionKey: null,
+        remoteSessionUrl: null,
+      };
+      ownership.activeOwner = { ...activeOwner };
+      gitFacts.worktreePath = matchedExternalWt.worktreePath;
+      gitFacts.externalWorktree = !matchedExternalWt.isManagedHudWorktree;
+      gitFacts.branch = matchedExternalWt.branch ?? prFacts.binding?.branch ?? null;
+      gitFacts.candidateSha = matchedExternalWt.headSha ?? prFacts.headSha;
+      gitFacts.verificationState = "verified";
+    } else if (gitFacts.worktreePath) {
+      gitFacts.externalWorktree = !isHudManagedWorktreePath(gitFacts.worktreePath, hudRoot);
+    }
+
     if (turns.length === 0 && boundPrNum) {
       const sweepPr = boundSweepKey ? prSweepByKey.get(boundSweepKey) : null;
       if (caseRole === "reviewed_pr") {
@@ -837,6 +883,29 @@ export async function readLegacyHudState(hudRoot: string): Promise<WorkCase[]> {
             "",
             `- **Dal:** \`${prFacts.binding?.branch ?? "head"}\` · **Son Commit:** \`${(prFacts.headSha ?? "bilinmiyor").slice(0, 8)}\``,
             "- **Güvenlik Kuralı:** Başkasına ait PR dalına doğrudan push ve conflict rebase işlemleri kapalıdır; son commit farkını inceletebilir, LGTM/takip yorumu hazırlayabilir veya inceleme takibinden çıkarabilirsiniz.",
+          ].join("\n"),
+          createdAt: asStr(sweepPr?.updatedAt) ?? new Date().toISOString(),
+        });
+      } else if (matchedExternalWt) {
+        const aheadNote =
+          matchedExternalWt.headSha &&
+          prFacts.headSha &&
+          matchedExternalWt.headSha !== prFacts.headSha
+            ? `\n- **Yerel İlerleme Tespit Edildi:** Yerel HEAD (\`${matchedExternalWt.headSha.slice(0, 8)}\`), GitHub PR dalından (\`${prFacts.headSha.slice(0, 8)}\`) farklı; doğrulanıp mevcut PR dalına push edilebilir.`
+            : "\n- **Durum:** Yerel çalışma dizini HEAD'i ile GitHub PR dalı hizalı.";
+        turns.push({
+          turnId: `radar_wt_${number}`,
+          handoffId: "local_worktree_detected",
+          turnNumber: 1,
+          speaker: "system",
+          ownerKind: "local",
+          ownerLabel: "Yerel Çalışma Dizini Keşfi (Antigravity / Codex)",
+          markdownReply: [
+            `**PR #${boundPrNum}** için yerel deponuzda bağlı çalışma dizini otomatik tespit edildi: \`${path.basename(matchedExternalWt.worktreePath)}\` (\`${matchedExternalWt.branch ?? "branch"}\`).`,
+            aheadNote,
+            consultations.length > 0
+              ? `- **Yan Danışma:** Bu PR için kayıtlı **${consultations.reduce((n, c) => n + c.turns.length, 0)} danışma turu** mevcut.`
+              : "- **Koruma:** Harici oluşturduğunuz bu çalışma dizini yeni bir ajana zorla devredilmez ve temizlik adımlarında asla diskten silinmez.",
           ].join("\n"),
           createdAt: asStr(sweepPr?.updatedAt) ?? new Date().toISOString(),
         });

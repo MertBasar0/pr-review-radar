@@ -1,5 +1,7 @@
 export * from "../contracts/types.ts";
 export * from "./actions/work-actions.ts";
+export * from "./adapters/live-mutation-adapter.ts";
+export * from "./adapters/local-worktree-discovery.ts";
 export * from "./domain/action-arbitrator.ts";
 export * from "./domain/domains.ts";
 export * from "./domain/ownership-state.ts";

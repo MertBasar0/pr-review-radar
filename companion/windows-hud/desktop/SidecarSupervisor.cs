@@ -150,13 +150,28 @@ internal sealed class SidecarSupervisor : IAsyncDisposable
         };
 
         psi.ArgumentList.Add(_options.SidecarScriptPath);
+        psi.ArgumentList.Add("--hud-root");
+        psi.ArgumentList.Add(_options.HudRoot);
         psi.ArgumentList.Add("--db");
         psi.ArgumentList.Add(_options.DatabasePath);
+        psi.ArgumentList.Add("--robo-available");
+        psi.ArgumentList.Add(_options.RoboAvailable ? "true" : "false");
 
         if (!string.IsNullOrWhiteSpace(_options.ImportLegacyRoot))
         {
             psi.ArgumentList.Add("--import-legacy");
             psi.ArgumentList.Add(_options.ImportLegacyRoot!);
+        }
+
+        if (!string.IsNullOrWhiteSpace(_options.SyncSourceRoot))
+        {
+            psi.ArgumentList.Add("--sync-source");
+            psi.ArgumentList.Add(_options.SyncSourceRoot!);
+        }
+
+        if (_options.LiveMutations)
+        {
+            psi.ArgumentList.Add("--live-mutations");
         }
 
         if (_options.SeedDemoIfEmpty)

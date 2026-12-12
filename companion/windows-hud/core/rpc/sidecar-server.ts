@@ -1,6 +1,8 @@
 import readline from "node:readline";
 import type { Readable, Writable } from "node:stream";
 import type { IntentMessage, WorkCaseView } from "../../contracts/types.ts";
+import { ALLOWED_INTENT_ACTIONS } from "../../contracts/types.ts";
+import type { LiveMutationAdapter } from "../adapters/live-mutation-adapter.ts";
 import { ActionArbitrator } from "../domain/action-arbitrator.ts";
 import { WorkCaseStore } from "../store/work-case-store.ts";
 
@@ -34,10 +36,18 @@ const ALLOWED_RPC_METHODS: ReadonlySet<string> = new Set([
 export class OdakSahnesiSidecar {
   readonly store: WorkCaseStore;
   readonly arbitrator: ActionArbitrator;
+  readonly liveAdapter: LiveMutationAdapter | null;
+  readonly syncSourceRoot: string | null;
 
-  constructor(store: WorkCaseStore, arbitrator = new ActionArbitrator()) {
+  constructor(
+    store: WorkCaseStore,
+    arbitrator = new ActionArbitrator(),
+    opts: { liveAdapter?: LiveMutationAdapter | null; syncSourceRoot?: string | null } = {},
+  ) {
     this.store = store;
     this.arbitrator = arbitrator;
+    this.liveAdapter = opts.liveAdapter ?? null;
+    this.syncSourceRoot = opts.syncSourceRoot ?? null;
   }
 
   async handleRequest(req: RpcRequest): Promise<RpcResponse> {
@@ -60,6 +70,9 @@ export class OdakSahnesiSidecar {
       }
 
       if (req.method === "cases.list") {
+        if (Boolean(req.params?.resync) && this.syncSourceRoot) {
+          await this.store.syncFromLegacyHudRoot(this.syncSourceRoot);
+        }
         const includeArchived = Boolean(req.params?.includeArchived);
         const views: WorkCaseView[] = this.store
           .listCases({ includeArchived })
@@ -128,7 +141,32 @@ export class OdakSahnesiSidecar {
             code: "CASE_NOT_FOUND",
           });
         }
-        const receipt = this.arbitrator.executeIntent(work, intent);
+        if (!ALLOWED_INTENT_ACTIONS.has(intent.actionId)) {
+          throw Object.assign(new Error(`Disallowed intent action "${intent.actionId}".`), {
+            code: "DISALLOWED_ACTION",
+          });
+        }
+        if (
+          intent.expectedHandoffId !== undefined &&
+          intent.expectedHandoffId !== (work.ownership.activeOwner.handoffId ?? null)
+        ) {
+          throw Object.assign(new Error("Active handoffId changed; refresh the case view."), {
+            code: "STALE_HANDOFF",
+          });
+        }
+        if (
+          intent.expectedTurnId !== undefined &&
+          intent.expectedTurnId !== (work.ownership.activeOwner.turnId ?? null)
+        ) {
+          throw Object.assign(new Error("Active turnId changed; refresh the case view."), {
+            code: "STALE_TURN",
+          });
+        }
+
+        const liveReceipt = this.liveAdapter
+          ? await this.liveAdapter.executeIfApplicable(work, intent, this.arbitrator)
+          : null;
+        const receipt = liveReceipt ?? this.arbitrator.executeIntent(work, intent);
         this.store.upsertCase(work);
         this.store.recordReceipt(receipt);
         return {
