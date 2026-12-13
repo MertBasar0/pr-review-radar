@@ -1,4 +1,10 @@
-import type { ActionReceipt, IntentMessage, WorkCaseView } from "../../../contracts/types.ts";
+import type {
+  ActionReceipt,
+  DetectedAgentTargetView,
+  IntentMessage,
+  SurfaceDiscoverySnapshot,
+  WorkCaseView,
+} from "../../../contracts/types.ts";
 import { ActionArbitrator } from "../../../core/domain/action-arbitrator.ts";
 import type { WorkCase } from "../../../core/domain/work-case.ts";
 import { buildEmpiricalDemoCases } from "../../../core/store/demo-seed.ts";
@@ -8,6 +14,8 @@ export type HostThemeId = "obsidian" | "cyberpunk" | "light";
 
 export interface HostStatePayload {
   cases: WorkCaseView[];
+  agentTargets?: DetectedAgentTargetView[] | null;
+  discovery?: SurfaceDiscoverySnapshot | null;
   selectedCaseKey?: string | null;
   layoutMode?: LayoutMode;
   windowWidthDip?: number;
@@ -24,6 +32,18 @@ export type SceneToHostEnvelope =
   | { type: "cases.refresh"; includeArchived?: boolean }
   | { type: "cases.select"; caseKey: string }
   | { type: "intent.dispatch"; intent: IntentMessage }
+  | { type: "surface.analyze"; topic: string; agent?: string }
+  | {
+      type: "surface.startIssue";
+      intentId: string;
+      repo: string;
+      issueNumber: number;
+      title: string;
+      url?: string;
+      targetAgentId: string;
+      postClaimComment?: boolean;
+      messageText?: string;
+    }
   | { type: "window.setLayoutMode"; mode: LayoutMode | "toggle" }
   | { type: "window.setTheme"; theme: HostThemeId }
   | { type: "window.setTopmost"; topmost: boolean }

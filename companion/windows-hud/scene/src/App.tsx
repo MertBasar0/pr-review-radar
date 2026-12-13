@@ -1,15 +1,22 @@
 import type { JSX } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type {
+  ActionId,
   ActionReceipt,
   CaseRole,
+  DetectedAgentTargetView,
   IntentMessage,
   SecondaryActionView,
+  SurfaceDiscoverySnapshot,
   WorkCaseView,
 } from "../../contracts/types.ts";
 import { ConsultationDrawerContent } from "./components/ConsultationDrawer.tsx";
 import { FocusDialog } from "./components/FocusDialog.tsx";
 import { Icon } from "./components/Icon.tsx";
+import {
+  SurfaceDiscoveryPane,
+  type SurfaceIssuePick,
+} from "./components/SurfaceDiscoveryPane.tsx";
 import { PolymorphicTurnResponseStage } from "./components/TurnResponseHandlers.tsx";
 import {
   createHostBridgeClient,
@@ -20,6 +27,27 @@ import { renderSafeMarkdown } from "./lib/markdown.ts";
 
 type PaletteMode = "std" | "cb" | "mono";
 type RoleFilter = "all" | "mine" | "coauthored" | "reviewed" | "issue";
+
+const AGENT_EXECUTION_ACTIONS: ReadonlySet<ActionId> = new Set<ActionId>([
+  "claim_and_start_local",
+  "resolve_conflict_with_owner",
+  "request_check_fix_from_owner",
+  "narrow_candidate_scope",
+  "address_review_feedback",
+  "send_free_turn_message",
+]);
+
+type AgentPickerState =
+  | {
+      kind: "case_intent";
+      partial: Omit<IntentMessage, "intentId" | "caseKey">;
+      title: string;
+    }
+  | {
+      kind: "surface_issue";
+      pick: SurfaceIssuePick;
+      title: string;
+    };
 
 function nextIntentId(prefix: string): string {
   return `${prefix}_${globalThis.crypto.randomUUID()}`;
@@ -81,6 +109,9 @@ export function App(): JSX.Element {
   const bridge = useMemo(() => createHostBridgeClient(), []);
 
   const [cases, setCases] = useState<WorkCaseView[]>([]);
+  const [agentTargets, setAgentTargets] = useState<DetectedAgentTargetView[]>([]);
+  const [discovery, setDiscovery] = useState<SurfaceDiscoverySnapshot | null>(null);
+  const [discoveryOpen, setDiscoveryOpen] = useState(false);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [layoutMode, setLayoutMode] = useState<LayoutMode>(() =>
     typeof window !== "undefined" && window.innerWidth < 760 ? "compact" : "wide",
@@ -108,6 +139,12 @@ export function App(): JSX.Element {
   const [transferModalOpen, setTransferModalOpen] = useState(false);
   const [pausedModalOpen, setPausedModalOpen] = useState(false);
   const [closureModalOpen, setClosureModalOpen] = useState(false);
+
+  // Target Assistant Picker state (prevents fake/silent turns on external worktrees & launches surface issues!)
+  const [agentPicker, setAgentPicker] = useState<AgentPickerState | null>(null);
+  const [chosenAgentId, setChosenAgentId] = useState<string>("win-codex");
+  const [pickerPromptText, setPickerPromptText] = useState<string>("");
+  const [pickerPostClaim, setPickerPostClaim] = useState<boolean>(false);
 
   // Per-case interactive stage state
   const [selectedOptionByCase, setSelectedOptionByCase] = useState<Record<string, string>>({});
@@ -179,6 +216,17 @@ export function App(): JSX.Element {
       if (msg.type === "host.state") {
         const incoming = msg.payload.cases ?? [];
         setCases(incoming);
+        if (Array.isArray(msg.payload.agentTargets)) {
+          setAgentTargets(msg.payload.agentTargets);
+          setChosenAgentId((prev) =>
+            msg.payload.agentTargets!.some((a) => a.id === prev)
+              ? prev
+              : (msg.payload.agentTargets![0]?.id ?? "antigravity-ide"),
+          );
+        }
+        if (msg.payload.discovery !== undefined) {
+          setDiscovery(msg.payload.discovery ?? null);
+        }
         if (msg.payload.layoutMode) {
           setLayoutMode(msg.payload.layoutMode);
         }
@@ -217,6 +265,9 @@ export function App(): JSX.Element {
         }
         const rec: ActionReceipt | undefined = msg.payload.receipt;
         if (rec) {
+          if (rec.clipboardText) {
+            void navigator.clipboard?.writeText(rec.clipboardText).catch(() => undefined);
+          }
           showToast("ok", rec.summary);
         }
         if (msg.payload.updatedCase) {
@@ -225,10 +276,16 @@ export function App(): JSX.Element {
             if (!includeArchived && updated.archived) {
               return prev.filter((c) => c.identity.caseKey !== updated.identity.caseKey);
             }
+            const exists = prev.some((c) => c.identity.caseKey === updated.identity.caseKey);
+            if (!exists) {
+              return [updated, ...prev];
+            }
             return prev.map((c) =>
               c.identity.caseKey === updated.identity.caseKey ? updated : c,
             );
           });
+          setSelectedKey(updated.identity.caseKey);
+          setDiscoveryOpen(false);
         }
       }
     });
@@ -280,9 +337,52 @@ export function App(): JSX.Element {
   const yourTurnCount = cases.filter((c) => c.urgency === "your_turn").length;
   const waitingCount = cases.filter((c) => c.urgency === "waiting").length;
   const totalPausedCount = cases.reduce((acc, c) => acc + c.pausedOwners.length, 0);
+  const discoveryTotalCount =
+    (discovery?.candidates.length ?? 0) + (discovery?.brief?.openIssues.length ?? 0);
+
+  // Quiet background poll ONLY while a local agent worker or surface analysis is actively running (zero button flicker!)
+  useEffect(() => {
+    if (!bridge.isNativeHost) return;
+    const hasBackgroundWork = waitingCount > 0 || Boolean(discovery?.analysisRunning);
+    if (!hasBackgroundWork) return;
+    const timer = window.setInterval(() => {
+      bridge.send({ type: "cases.refresh", includeArchived });
+    }, 4_500);
+    return () => window.clearInterval(timer);
+  }, [bridge, waitingCount, discovery?.analysisRunning, includeArchived]);
+
+  const openAgentPickerForCase = (partial: Omit<IntentMessage, "intentId" | "caseKey">) => {
+    if (!activeCase) return;
+    const hasAgyHint = activeCase.priorSessions?.some((s) => s.assistantKind === "antigravity");
+    if (hasAgyHint && agentTargets.some((t) => t.id === "antigravity-ide")) {
+      setChosenAgentId((prev) => prev || "antigravity-ide");
+    }
+    setPickerPromptText(partial.messageText ?? "");
+    setPickerPostClaim(false);
+    setAgentPicker({
+      kind: "case_intent",
+      partial,
+      title: `#${activeCase.identity.number} İçin Çalışacak Asistanı Seçin`,
+    });
+  };
 
   const dispatchIntent = (partial: Omit<IntentMessage, "intentId" | "caseKey">) => {
     if (!activeCase || inFlight) return;
+    // Intercept unbound / external-worktree agent turns in live mode so we never record a silent fake turn!
+    const needsAgentChoice =
+      bridge.isNativeHost &&
+      agentTargets.length > 0 &&
+      !partial.targetAgentId &&
+      !activeCase.activeOwner.handoffId &&
+      activeCase.activeOwner.kind !== "robo" &&
+      AGENT_EXECUTION_ACTIONS.has(partial.actionId);
+
+    if (needsAgentChoice) {
+      setActionsMenuOpen(false);
+      openAgentPickerForCase(partial);
+      return;
+    }
+
     beginFlight();
     setActionsMenuOpen(false);
     bridge.send({
@@ -464,6 +564,18 @@ export function App(): JSX.Element {
         <div className="telemetry-controls">
           <button
             type="button"
+            className="btn-ghost btn-discovery-toggle"
+            aria-pressed={discoveryOpen}
+            onClick={() => setDiscoveryOpen((v) => !v)}
+          >
+            <Icon name="compass" size={13} />
+            <span>
+              Yüzey Keşfi{discoveryTotalCount > 0 ? ` (${discoveryTotalCount})` : ""}
+            </span>
+          </button>
+
+          <button
+            type="button"
             className="btn-ghost"
             aria-pressed={includeArchived}
             onClick={() => {
@@ -630,6 +742,7 @@ export function App(): JSX.Element {
                   aria-current={isSelected ? "true" : undefined}
                   onClick={() => {
                     setSelectedKey(c.identity.caseKey);
+                    setDiscoveryOpen(false);
                     setActionsMenuOpen(false);
                     bridge.send({ type: "cases.select", caseKey: c.identity.caseKey });
                   }}
@@ -658,8 +771,27 @@ export function App(): JSX.Element {
           </div>
         </nav>
 
-        {/* CENTER COLUMN: Layer 3 (Ownership Spine) + Layer 4A (Turn Stage) + Layer 4B (Sticky Dock) */}
-        {activeCase ? (
+        {/* CENTER COLUMN: Either Surface & Potential Issue Discovery OR Active Case Focus Stage */}
+        {discoveryOpen ? (
+          <SurfaceDiscoveryPane
+            discovery={discovery}
+            busy={visualBusy}
+            onCloseDiscovery={() => setDiscoveryOpen(false)}
+            onAnalyzeTopic={(topic) => {
+              bridge.send({ type: "surface.analyze", topic, agent: "auto" });
+              showToast("ok", `"${topic}" yüzeyi için analiz arka planda başlatıldı…`);
+            }}
+            onPickIssueToStart={(pick) => {
+              setPickerPromptText(pick.suggestedPrompt ?? "");
+              setPickerPostClaim(false);
+              setAgentPicker({
+                kind: "surface_issue",
+                pick,
+                title: `#${pick.issueNumber} — Sahiplen & Yerel Asistanla Başlat`,
+              });
+            }}
+          />
+        ) : activeCase ? (
           <main className="stage-column" aria-label="Aktif vaka odak sahnesi">
             {/* LAYER 3: Sovereign Ownership Spine */}
             <section className="ownership-spine" aria-label="Egemen sahiplik omurgası">
@@ -706,6 +838,28 @@ export function App(): JSX.Element {
 
                 {/* Secondary Actions Menu (`İşlemler ▾` — sole entry point for Consult & Transfer!) */}
                 {!activeCase.archived ? (
+                  <div className="owner-badges">
+                    {agentTargets.length > 0 ? (
+                      <button
+                        type="button"
+                        className="btn-ghost"
+                        onClick={() =>
+                          openAgentPickerForCase({
+                            actionId:
+                              activeCase.primaryAction?.actionId &&
+                              AGENT_EXECUTION_ACTIONS.has(activeCase.primaryAction.actionId)
+                                ? activeCase.primaryAction.actionId
+                                : "send_free_turn_message",
+                          })
+                        }
+                      >
+                        <Icon name="terminal" size={12} />
+                        <span>
+                          {activeCase.activeOwner.handoffId ? "Asistan Değiştir" : "Asistan Seç"}
+                        </span>
+                      </button>
+                    ) : null}
+
                   <div ref={actionsMenuRef} className="actions-menu-wrap">
                     <button
                       type="button"
@@ -749,6 +903,7 @@ export function App(): JSX.Element {
                       </div>
                     ) : null}
                   </div>
+                  </div>
                 ) : null}
               </div>
 
@@ -769,6 +924,24 @@ export function App(): JSX.Element {
                   <span className="meta-chip">Derece: {activeCase.telemetry.rating}</span>
                 ) : null}
               </div>
+
+              {activeCase.priorSessions && activeCase.priorSessions.length > 0 ? (
+                <div className="prior-sessions-row" aria-label="Tespit edilen geçmiş asistan oturumları">
+                  <span className="prior-session-label">
+                    <Icon name="spark" size={11} /> Geçmiş Oturumlar:
+                  </span>
+                  {activeCase.priorSessions.map((ps) => (
+                    <span
+                      key={`${ps.assistantKind}_${ps.sessionId}`}
+                      className="prior-session-chip"
+                      title={`${ps.label} · Eşleşme: ${ps.matchedBy}${ps.summary ? ` · ${ps.summary}` : ""}`}
+                    >
+                      <strong>{ps.label}</strong>
+                      <span className="mono">({ps.matchedBy})</span>
+                    </span>
+                  ))}
+                </div>
+              ) : null}
             </section>
 
             {/* LAYER 4A: Scrollable Turn Transcript + Polymorphic TurnResponseHandler */}
@@ -1175,6 +1348,122 @@ export function App(): JSX.Element {
           </label>
         </FocusDialog>
       ) : null}
+
+      {/* MODAL 4: Target Local Assistant Picker (Codex / Claude Code / OpenClaw / Antigravity IDE) */}
+      <FocusDialog
+        open={agentPicker !== null}
+        titleId="dialog-agent-picker-title"
+        title={agentPicker?.title ?? "Çalışacak Yerel Asistanı Seçin"}
+        sheetInCompact
+        onClose={() => setAgentPicker(null)}
+        footer={
+          <>
+            <button
+              type="button"
+              className="btn-ghost"
+              onClick={() => setAgentPicker(null)}
+            >
+              Vazgeç
+            </button>
+            <button
+              type="button"
+              className="btn-send-chat"
+              disabled={visualBusy || !chosenAgentId}
+              onClick={() => {
+                if (!agentPicker) return;
+                const current = agentPicker;
+                setAgentPicker(null);
+                if (current.kind === "case_intent" && activeCase) {
+                  beginFlight();
+                  bridge.send({
+                    type: "intent.dispatch",
+                    intent: {
+                      intentId: nextIntentId(current.partial.actionId),
+                      caseKey: activeCase.identity.caseKey,
+                      expectedHandoffId: activeCase.activeOwner.handoffId ?? null,
+                      expectedTurnId: activeCase.activeOwner.turnId ?? null,
+                      ...current.partial,
+                      targetAgentId: chosenAgentId,
+                      ...(pickerPromptText.trim() ? { messageText: pickerPromptText.trim() } : {}),
+                    },
+                  });
+                } else if (current.kind === "surface_issue") {
+                  beginFlight();
+                  bridge.send({
+                    type: "surface.startIssue",
+                    intentId: nextIntentId("surface_start"),
+                    repo: current.pick.repo,
+                    issueNumber: current.pick.issueNumber,
+                    title: current.pick.title,
+                    url: current.pick.url,
+                    targetAgentId: chosenAgentId,
+                    postClaimComment: pickerPostClaim,
+                    ...(pickerPromptText.trim() ? { messageText: pickerPromptText.trim() } : {}),
+                  });
+                }
+              }}
+            >
+              {chosenAgentId === "antigravity-ide"
+                ? "Dizini Aç & Görevi Panoya Kopyala"
+                : "Gerçek Asistan Oturumunu Başlat"}
+            </button>
+          </>
+        }
+      >
+        <p>
+          {agentPicker?.kind === "surface_issue"
+            ? `${agentPicker.pick.repo}#${agentPicker.pick.issueNumber} (${agentPicker.pick.title}) için izole çalışma oturumunu hangi yerel asistanla başlatmak istiyorsunuz?`
+            : "Bu çalışma dizininde henüz bağlı bir HUD işçisi yok. Sahte kayıt düşmek yerine görevi gerçek bir yerel asistana bağlayın veya Antigravity IDE devir paketini kopyalayın:"}
+        </p>
+
+        <div className="agent-picker-list" role="radiogroup" aria-label="Hedef yerel asistan listesi">
+          {agentTargets.map((target) => {
+            const checked = chosenAgentId === target.id;
+            return (
+              <button
+                key={target.id}
+                type="button"
+                role="radio"
+                aria-checked={checked}
+                className="agent-target-option"
+                onClick={() => setChosenAgentId(target.id)}
+              >
+                <span className="menu-item-title">
+                  <Icon name={target.runtime === "ide" ? "spark" : "terminal"} size={13} />
+                  <span>{target.label}</span>
+                </span>
+                <span className="menu-item-desc mono">
+                  {target.runtime === "ide"
+                    ? "Çalışma dizinini açar ve bağlamlı görev metnini panoya kopyalar"
+                    : `${target.runtime.toUpperCase()} · ${target.transport.toUpperCase()} · clawhandoff işçisi`}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <label className="menu-item-title" htmlFor="agent-picker-note">
+          <span>Ek Yönerge / Görev Notu (isteğe bağlı):</span>
+        </label>
+        <textarea
+          id="agent-picker-note"
+          className="agent-picker-textarea"
+          placeholder="Asistana iletilecek ek bağlam veya özel talimat…"
+          value={pickerPromptText}
+          onInput={(e) => setPickerPromptText((e.target as HTMLTextAreaElement).value)}
+        />
+
+        {agentPicker?.kind === "surface_issue" && chosenAgentId !== "antigravity-ide" ? (
+          <label className="menu-item-title">
+            <input
+              type="checkbox"
+              checked={pickerPostClaim}
+              onChange={(e) => setPickerPostClaim((e.target as HTMLInputElement).checked)}
+            />
+            <span>GitHub issue altına sahiplik (claim) yorumu da gönder</span>
+          </label>
+        ) : null}
+      </FocusDialog>
     </div>
   );
 }

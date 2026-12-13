@@ -1,0 +1,740 @@
+import { execFile, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { promisify } from "node:util";
+import type { ActionId, ActionReceipt, AgentOwner, IntentMessage } from "../../contracts/types.ts";
+import type { WorkCase } from "../domain/work-case.ts";
+import type { CommandRunner } from "./live-mutation-adapter.ts";
+
+const execFileAsync = promisify(execFile);
+
+const AGENT_DISPATCH_ACTIONS: ReadonlySet<ActionId> = new Set<ActionId>([
+  "claim_and_start_local",
+  "resolve_conflict_with_owner",
+  "request_check_fix_from_owner",
+  "narrow_candidate_scope",
+  "address_review_feedback",
+  "send_free_turn_message",
+]);
+
+interface DetectedAgentEntry {
+  id: string;
+  label: string;
+  runtime: "win32" | "wsl";
+  transport: string;
+  ready: boolean;
+  isRoboBrowser?: boolean;
+  supportsWorktree?: boolean;
+  openclawAgentId?: string;
+  targetConfig?: Record<string, unknown> & {
+    targetId?: string;
+    args?: string[];
+  };
+}
+
+function toWslMountPath(winPath: string): string {
+  const resolved = path.resolve(winPath);
+  const m = /^([A-Za-z]):[\\/](.*)$/.exec(resolved);
+  if (!m) return resolved.replace(/\\/g, "/");
+  return `/mnt/${m[1]!.toLowerCase()}/${m[2]!.replace(/\\/g, "/")}`;
+}
+
+function toNativeWinPath(raw: string): string {
+  return process.platform === "win32"
+    ? raw.replace(/^\/mnt\/([a-z])\//i, (_, d: string) => `${d.toUpperCase()}:/`)
+    : raw;
+}
+
+function shortLocalLabel(targetId: string, label: string): string {
+  const src = `${targetId} ${label}`.toLowerCase();
+  if (src.includes("claude")) return "Yerel · Claude";
+  if (src.includes("win-codex") || src.includes("windows codex")) return "Yerel · Win-Codex";
+  if (src.includes("codex")) return "Yerel · Codex";
+  if (src.includes("gemini")) return "Yerel · Gemini";
+  if (src.includes("local_coder") || src.includes("ollama")) return "Yerel · LocalCoder";
+  return "Yerel · OpenClaw";
+}
+
+export function composeContextualAgentPrompt(work: WorkCase, intent: IntentMessage): string {
+  const custom = (intent.messageText ?? "").trim();
+  const prNum = work.prFacts.binding?.number ?? (work.identity.originKind === "pull_request" ? work.identity.number : null);
+  const branch = work.gitFacts.branch ?? work.prFacts.binding?.branch ?? "HEAD";
+  const wt = work.gitFacts.worktreePath ?? "(worktree atanmadı)";
+
+  if (intent.actionId === "resolve_conflict_with_owner") {
+    return [
+      `Görev: ${work.identity.repo}#${prNum ?? work.identity.number} (${work.identity.title}) dalındaki birleştirme çakışmasını (mergeState: DIRTY) çöz.`,
+      `Çalışma dizini: ${wt} (dal: ${branch}).`,
+      `1. Yalnızca bu çalışma dizininde çalış; güncel upstream/origin main dalını getir ve ${branch} dalını main üzerine temizce rebase et (veya çakışmaları kök neden ve mevcut mimari sınırları koruyarak çöz).`,
+      `2. İlgili birim testlerini ve tip kontrollerini çalıştırıp doğrulamadan bırakma.`,
+      `3. Değişiklikleri yerel dalda temiz şekilde tamamla fakat uzaktaki dala zorla push (git push) yapmadan doğrulama özetini raporla.`,
+      custom ? `Ek operatör notu: ${custom}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+  }
+
+  if (intent.actionId === "request_check_fix_from_owner") {
+    const failing = work.prFacts.failingCheckNames.join(", ") || "başarısız CI kontrolü";
+    return [
+      `Görev: ${work.identity.repo}#${prNum ?? work.identity.number} üzerindeki başarısız kontrolleri (${failing}) kök neden düzeyinde düzelt.`,
+      `Çalışma dizini: ${wt} (dal: ${branch}).`,
+      custom || "Başarısız kontrolleri yerel olarak yeniden üret, üretim kodu büyümesini minimumda tutarak düzelt, testleri doğrula ve yerel commit hazırla (push yapmadan raporla).",
+    ].join("\n");
+  }
+
+  if (intent.actionId === "address_review_feedback") {
+    return [
+      `Görev: ${work.identity.repo}#${prNum ?? work.identity.number} üzerindeki inceleme geri bildirimlerini karşıla.`,
+      `Çalışma dizini: ${wt} (dal: ${branch}).`,
+      work.prFacts.pendingReviewFeedback
+        ? `İnceleme özeti: ${work.prFacts.pendingReviewFeedback}`
+        : "",
+      custom || "İnceleme bulgularını ilgili modül ve testlerle birlikte doğrula, düzeltmeyi yerel dalda hazırla ve push öncesi raporla.",
+    ]
+      .filter(Boolean)
+      .join("\n");
+  }
+
+  if (intent.actionId === "narrow_candidate_scope") {
+    return (
+      custom ||
+      `Çalışma dizinindeki (${wt}) konu dışı dosya/upstream değişikliklerini temizleyip yalnızca #${work.identity.number} kök neden düzeltmesini ve regresyon testini bırak.`
+    );
+  }
+
+  return custom || `#${work.identity.number} (${work.identity.title}) üzerinde çalışmaya devam et.`;
+}
+
+export interface LocalAgentBridgeOptions {
+  hudRoot: string;
+  stateSourceRoot: string;
+  runner?: CommandRunner;
+  spawnDetachedWorker?: (params: {
+    runtime: "win32" | "wsl";
+    workerScript: string;
+    jobFile: string;
+    workerLogFile: string;
+  }) => Promise<void>;
+}
+
+/**
+ * Live Local Agent Execution Bridge.
+ * Connects `Odak Sahnesi` user intents directly to real `clawhandoff` agent sessions
+ * (`win-codex`, `wsl-claude`, `wsl-openclaw:*`, `win-openclaw`, `wsl-codex`, `wsl-gemini`)
+ * or explicit Antigravity IDE handoff — eliminating silent/fake turn logging.
+ */
+export class LocalAgentBridge {
+  readonly hudRoot: string;
+  readonly stateSourceRoot: string;
+  private readonly run: CommandRunner;
+  private readonly customSpawnWorker?: LocalAgentBridgeOptions["spawnDetachedWorker"];
+
+  constructor(opts: LocalAgentBridgeOptions) {
+    this.hudRoot = opts.hudRoot;
+    this.stateSourceRoot = opts.stateSourceRoot;
+    this.customSpawnWorker = opts.spawnDetachedWorker;
+    this.run =
+      opts.runner ??
+      (async (file, args, runOpts) => {
+        const res = await execFileAsync(file, [...args], {
+          cwd: runOpts?.cwd,
+          timeout: runOpts?.timeoutMs ?? 90_000,
+          windowsHide: true,
+          maxBuffer: 8 * 1024 * 1024,
+          env: { ...process.env, OPENCLAW_RADAR_WORKSPACE: this.stateSourceRoot },
+        });
+        return { stdout: String(res.stdout ?? ""), stderr: String(res.stderr ?? "") };
+      });
+  }
+
+  handlesIntent(work: WorkCase, intent: IntentMessage): boolean {
+    if (intent.actionId === "transfer_ownership" && intent.targetAgentId) {
+      return true;
+    }
+    if (!AGENT_DISPATCH_ACTIONS.has(intent.actionId)) return false;
+    if (work.ownership.activeOwner.kind === "robo" && !intent.targetAgentId) return false;
+    return true;
+  }
+
+  private resolveScriptPath(scriptName: string): string {
+    const candidates = [
+      path.join(this.hudRoot, "scripts", scriptName),
+      path.join(this.stateSourceRoot, "scripts", scriptName),
+    ];
+    const hit = candidates.find((p) => existsSync(p));
+    if (!hit) {
+      throw Object.assign(new Error(`Gerekli betik bulunamadı: ${scriptName}`), {
+        code: "MISSING_HUD_SCRIPT",
+      });
+    }
+    return hit;
+  }
+
+  private resolveClawhandoffEntry(config: Record<string, unknown> | null): string {
+    const handoffCfg = (config?.handoff ?? null) as { clawhandoffPath?: string } | null;
+    const candidates = [
+      handoffCfg?.clawhandoffPath
+        ? path.join(path.resolve(handoffCfg.clawhandoffPath), "dist", "index.js")
+        : "",
+      process.env.CLAWHANDOFF_PACKAGE_ROOT
+        ? path.join(path.resolve(process.env.CLAWHANDOFF_PACKAGE_ROOT), "dist", "index.js")
+        : "",
+      path.resolve(this.stateSourceRoot, "..", "clawhandoff", "dist", "index.js"),
+      path.resolve(this.hudRoot, "..", "..", "..", "clawhandoff", "dist", "index.js"),
+    ].filter(Boolean);
+
+    const hit = candidates.find((p) => existsSync(p));
+    if (!hit) {
+      throw Object.assign(
+        new Error("clawhandoff paketi (dist/index.js) bulunamadı; yerel ajan işçisi başlatılamadı."),
+        { code: "MISSING_CLAWHANDOFF_ENTRY" },
+      );
+    }
+    return hit;
+  }
+
+  private async readStateJson<T>(relPath: string): Promise<T | null> {
+    for (const root of [this.stateSourceRoot, this.hudRoot]) {
+      try {
+        const raw = await fs.readFile(path.join(root, relPath), "utf8");
+        return JSON.parse(raw.replace(/^\uFEFF/, "")) as T;
+      } catch {
+        // Try next root.
+      }
+    }
+    return null;
+  }
+
+  private async findChosenAgent(agentId: string): Promise<DetectedAgentEntry> {
+    const detected = await this.readStateJson<{ agents?: DetectedAgentEntry[] }>(
+      path.join("state", "detected-agents.json"),
+    );
+    const hit = detected?.agents?.find((a) => a.id === agentId && !a.isRoboBrowser);
+    if (!hit) {
+      throw Object.assign(
+        new Error(`Seçilen yerel asistan hedefi ("${agentId}") detected-agents.json içinde bulunamadı.`),
+        { code: "UNKNOWN_TARGET_AGENT" },
+      );
+    }
+    if (!hit.ready) {
+      throw Object.assign(
+        new Error(`Seçilen yerel asistan ("${hit.label}") şu an hazır değil.`),
+        { code: "AGENT_NOT_READY" },
+      );
+    }
+    return hit;
+  }
+
+  private async tryOpenWorktreeInIde(worktreePath: string | null): Promise<string> {
+    if (!worktreePath) return "Çalışma dizini atanmamış; yalnızca görev yönergesi kopyalandı.";
+    const nativeWt = toNativeWinPath(worktreePath);
+    if (!existsSync(nativeWt)) {
+      return `Dizin bulunamadı (${nativeWt}); görev yönergesi panoya kopyalandı.`;
+    }
+    try {
+      const child = spawn("cmd.exe", ["/c", "agy", nativeWt], {
+        detached: true,
+        stdio: "ignore",
+        windowsHide: true,
+      });
+      await new Promise<void>((resolve, reject) => {
+        child.once("spawn", () => resolve());
+        child.once("error", reject);
+      });
+      child.unref();
+      return `Çalışma dizini (${path.basename(nativeWt)}) Antigravity ile tetiklendi ve görev yönergesi panoya kopyalandı.`;
+    } catch {
+      try {
+        const explorer = spawn("explorer.exe", [nativeWt], {
+          detached: true,
+          stdio: "ignore",
+          windowsHide: true,
+        });
+        explorer.unref();
+      } catch {
+        // Ignore UI shell launch error in headless tests.
+      }
+      return `Çalışma dizini (${path.basename(nativeWt)}) açıldı ve görev yönergesi Antigravity'ye yapıştırılmak üzere panoya kopyalandı.`;
+    }
+  }
+
+  async execute(work: WorkCase, intent: IntentMessage): Promise<ActionReceipt> {
+    const now = new Date().toISOString();
+    const promptText = composeContextualAgentPrompt(work, intent);
+
+    // 1. Explicit Antigravity IDE handoff (honest clipboard + directory launch, never fake CLI worker!)
+    if (intent.targetAgentId === "antigravity-ide") {
+      const openNote = await this.tryOpenWorktreeInIde(work.gitFacts.worktreePath);
+      work.appendTurn({
+        turnId: `agy_handoff_${intent.intentId}`,
+        handoffId: work.ownership.activeOwner.handoffId ?? "antigravity_ide_handoff",
+        turnNumber: (work.ownership.activeOwner.turnNumber ?? 0) + 1,
+        speaker: "system",
+        ownerKind: "local",
+        ownerLabel: "Antigravity IDE Devir Paketi",
+        markdownReply: `${openNote}\n\n**Panoya Kopyalanan Görev Yönergesi:**\n\`\`\`text\n${promptText}\n\`\`\``,
+        createdAt: now,
+      });
+      return {
+        ok: true,
+        intentId: intent.intentId,
+        caseKey: work.identity.caseKey,
+        actionId: intent.actionId,
+        summary: openNote,
+        clipboardText: promptText,
+        updatedAt: now,
+      };
+    }
+
+    const handoffsDir = path.join(this.stateSourceRoot, "state", "handoffs");
+    const statusFile = path.join(handoffsDir, `session-issue-${work.identity.number}.json`);
+    const jobFile = path.join(handoffsDir, `job-issue-${work.identity.number}.json`);
+
+    let existingSession: {
+      handoffId?: string;
+      requestId?: string;
+      turnId?: string;
+      phase?: string;
+      targetId?: string;
+      targetLabel?: string;
+    } | null = null;
+    try {
+      existingSession = JSON.parse(
+        (await fs.readFile(statusFile, "utf8")).replace(/^\uFEFF/, ""),
+      );
+    } catch {
+      existingSession = null;
+    }
+
+    const hasRealBoundHandoff =
+      Boolean(existingSession?.handoffId) &&
+      existsSync(jobFile) &&
+      !intent.targetAgentId;
+
+    // 2. Continue an ALREADY active real clawhandoff session via canonical `handoff-launcher.mjs --mode continue`
+    if (hasRealBoundHandoff && existingSession?.handoffId) {
+      const launcherScript = this.resolveScriptPath("handoff-launcher.mjs");
+      const tmpPrompt = path.join(os.tmpdir(), `odak-continue-${randomUUID()}.txt`);
+      await fs.writeFile(tmpPrompt, promptText, "utf8");
+      try {
+        const args = [
+          launcherScript,
+          "--mode",
+          "continue",
+          "--repo",
+          work.identity.repo,
+          "--issue",
+          String(work.identity.number),
+          "--expected-handoff-id",
+          existingSession.handoffId,
+          ...(existingSession.requestId
+            ? ["--expected-request-id", existingSession.requestId]
+            : []),
+          ...(existingSession.turnId ? ["--expected-turn-id", existingSession.turnId] : []),
+          "--prompt-file",
+          tmpPrompt,
+        ];
+        const { stdout } = await this.run(process.execPath, args, {
+          cwd: this.stateSourceRoot,
+          timeoutMs: 45_000,
+        });
+        const parsed = JSON.parse(stdout.trim() || "{}") as {
+          ok?: boolean;
+          code?: string;
+          message?: string;
+          agentLabel?: string;
+        };
+        if (!parsed.ok) {
+          throw Object.assign(
+            new Error(parsed.message || "Yerel ajan oturumuna devam talimatı gönderilemedi."),
+            { code: parsed.code || "CONTINUE_FAILED" },
+          );
+        }
+
+        const nextTurn = (work.ownership.activeOwner.turnNumber ?? 0) + 1;
+        work.ownership.activeOwner.turnNumber = nextTurn;
+        work.bridgeFacts.phase = "running";
+        work.appendTurn({
+          turnId: `live_cont_${intent.intentId}`,
+          handoffId: existingSession.handoffId,
+          turnNumber: nextTurn,
+          speaker: "user",
+          ownerKind: "local",
+          ownerLabel: `Operatör → ${parsed.agentLabel ?? work.ownership.activeOwner.shortLabel}`,
+          markdownReply: promptText,
+          createdAt: now,
+        });
+        return {
+          ok: true,
+          intentId: intent.intentId,
+          caseKey: work.identity.caseKey,
+          actionId: intent.actionId,
+          summary: `Talimat gerçek ${parsed.agentLabel ?? work.ownership.activeOwner.shortLabel} işçisine iletildi ve ajan çalışmaya başladı.`,
+          updatedAt: now,
+        };
+      } finally {
+        await fs.rm(tmpPrompt, { force: true }).catch(() => undefined);
+      }
+    }
+
+    // 3. No real clawhandoff session exists yet (external worktree like #153915 OR fresh unassigned issue):
+    // REQUIRE an explicit `targetAgentId` instead of silently logging a fake turn!
+    if (!intent.targetAgentId) {
+      throw Object.assign(
+        new Error(
+          "Bu vakada bağlı bir canlı ajan işçisi yok; lütfen çalıştırılacak hedef asistanı (ör. Windows Codex, Claude Code veya Antigravity IDE) seçin.",
+        ),
+        { code: "TARGET_AGENT_REQUIRED" },
+      );
+    }
+
+    const chosenAgent = await this.findChosenAgent(intent.targetAgentId);
+
+    // 3A. Existing Worktree (e.g. external PR worktree `E:/openclaw-153915`): attach worker directly onto that worktree!
+    if (work.gitFacts.worktreePath && existsSync(toNativeWinPath(work.gitFacts.worktreePath))) {
+      return await this.attachWorkerToExistingWorktree(work, intent, chosenAgent, promptText, now);
+    }
+
+    // 3B. Fresh Issue without existing worktree (from Surface Focus or Candidate Queue): run `handoff-launcher.mjs --mode launch`
+    const launcherScript = this.resolveScriptPath("handoff-launcher.mjs");
+    const args = [
+      launcherScript,
+      "--mode",
+      "launch",
+      "--repo",
+      work.identity.repo,
+      "--issue",
+      String(work.identity.number),
+      "--agent-id",
+      chosenAgent.id,
+      "--override-claim-check",
+      ...(intent.postClaimComment ? [] : ["--no-claim"]),
+    ];
+    const { stdout } = await this.run(process.execPath, args, {
+      cwd: this.stateSourceRoot,
+      timeoutMs: 120_000,
+    });
+    const parsed = JSON.parse(stdout.trim() || "{}") as {
+      ok?: boolean;
+      code?: string;
+      message?: string;
+      handoffId?: string | null;
+      worktreePath?: string | null;
+      agentLabel?: string;
+    };
+    if (!parsed.ok) {
+      throw Object.assign(
+        new Error(parsed.message || `#${work.identity.number} için yerel ajan başlatılamadı.`),
+        { code: parsed.code || "HANDOFF_LAUNCH_FAILED" },
+      );
+    }
+
+    const targetId = chosenAgent.targetConfig?.targetId ?? chosenAgent.id;
+    const owner: AgentOwner = {
+      kind: "local",
+      provider: chosenAgent.transport,
+      targetId,
+      label: parsed.agentLabel ?? chosenAgent.label,
+      shortLabel: shortLocalLabel(targetId, chosenAgent.label),
+      handoffId: parsed.handoffId ?? null,
+      turnNumber: 1,
+      worktreePath: parsed.worktreePath ?? null,
+    };
+    work.transferOwnership(owner, `${chosenAgent.label} oturumu başlatıldı.`, now);
+    if (parsed.worktreePath) {
+      work.gitFacts.worktreePath = parsed.worktreePath;
+    }
+    work.bridgeFacts.phase = "running";
+    return {
+      ok: true,
+      intentId: intent.intentId,
+      caseKey: work.identity.caseKey,
+      actionId: intent.actionId,
+      summary: `#${work.identity.number} için ${chosenAgent.label} oturumu izole worktree üzerinde başlatıldı.`,
+      updatedAt: now,
+    };
+  }
+
+  private async attachWorkerToExistingWorktree(
+    work: WorkCase,
+    intent: IntentMessage,
+    chosenAgent: DetectedAgentEntry,
+    promptText: string,
+    now: string,
+  ): Promise<ActionReceipt> {
+    const config = await this.readStateJson<Record<string, unknown>>(
+      path.join("state", "config.json"),
+    );
+    const clawhandoffEntry = this.resolveClawhandoffEntry(config);
+    const workerScript = this.resolveScriptPath("handoff-session-worker.mjs");
+    const nativeWt = toNativeWinPath(work.gitFacts.worktreePath!);
+
+    // Resolve current HEAD SHA inside the existing worktree
+    const { stdout: shaOut } = await this.run("git", ["-C", nativeWt, "rev-parse", "HEAD"], {
+      timeoutMs: 10_000,
+    });
+    const headSha = shaOut.trim().toLowerCase();
+
+    const runtimeCwd = chosenAgent.runtime === "wsl" ? toWslMountPath(nativeWt) : nativeWt;
+    const targetId = chosenAgent.targetConfig?.targetId ?? chosenAgent.id;
+    let dataDir = path.join(os.homedir(), ".clawhandoff");
+    if (chosenAgent.runtime === "wsl") {
+      const { stdout: wslHome } = await this.run(
+        "wsl.exe",
+        ["-e", "bash", "-lc", 'printf "%s" "$HOME/.clawhandoff"'],
+        { timeoutMs: 6_000 },
+      );
+      dataDir = wslHome.trim() || "/tmp/clawhandoff";
+    }
+
+    const targetArgs = [...(chosenAgent.targetConfig?.args ?? [])];
+    if (chosenAgent.openclawAgentId) {
+      targetArgs.push(
+        "--session",
+        `agent:${chosenAgent.openclawAgentId}:radar-pr-${work.identity.number}-${String(Date.now()).slice(-6)}`,
+      );
+    }
+
+    const bridgeConfig = {
+      dataDir,
+      defaultPublisherOwner: "remote_gated",
+      targets: {
+        [targetId]: {
+          ...(chosenAgent.targetConfig ?? {}),
+          targetId,
+          args: targetArgs,
+          cwd: runtimeCwd,
+        },
+      },
+    };
+
+    const requestId = `odak-wt-${work.identity.number}-${Date.now()}`;
+    const prNum =
+      work.prFacts.binding?.number ??
+      (work.identity.originKind === "pull_request" ? work.identity.number : null);
+    const prUrl = work.prFacts.binding?.url ?? work.identity.url ?? null;
+
+    const envelope = {
+      schemaVersion: "0.2",
+      requestId,
+      workspaceId: work.identity.repo,
+      title: `${work.identity.repo}#${work.identity.number}: ${work.identity.title}`.slice(0, 155),
+      outcome: promptText,
+      mode: "implement",
+      publisherOwner: "remote_gated",
+      gitContext: {
+        repoId: work.identity.repo,
+        localRepoPath: runtimeCwd,
+        remoteUrlOrPath: `https://github.com/${work.identity.repo}.git`,
+        pinnedBaseCommitSha: headSha,
+      },
+      requestedCapabilities: {
+        allowCodeEdit: true,
+        allowBranchPush: false,
+        allowManagedPublishStage: false,
+      },
+      advisoryInstructions: [
+        {
+          instruction:
+            "Lütfen tüm özet ve açıklama yanıtlarını Türkçe olarak yaz; kod/git tanımlayıcılarını koru.",
+          reason: "Operatör arayüz dili Türkçe.",
+        },
+      ],
+      priorEvidence: [
+        {
+          claim: `Existing worktree ${runtimeCwd} at HEAD ${headSha}`,
+          sourceRef: prUrl ?? `github:${work.identity.repo}#${work.identity.number}`,
+        },
+      ],
+      acceptanceCriteria: [
+        "Belirtilen görevi mevcut çalışma dizininde tamamla, testleri doğrula ve push yapmadan raporla.",
+      ],
+    };
+
+    const handoffsDir = path.join(this.stateSourceRoot, "state", "handoffs");
+    await fs.mkdir(handoffsDir, { recursive: true });
+    const statusFile = path.join(handoffsDir, `session-issue-${work.identity.number}.json`);
+    const jobFile = path.join(handoffsDir, `job-issue-${work.identity.number}.json`);
+    const indexFile = path.join(handoffsDir, "active-sessions.json");
+    const workerLogFile = path.join(handoffsDir, `worker-issue-${work.identity.number}.log`);
+
+    const jobPayload = {
+      clawhandoffEntry:
+        chosenAgent.runtime === "wsl" ? toWslMountPath(clawhandoffEntry) : clawhandoffEntry,
+      bridgeConfig,
+      targetId,
+      targetLabel: chosenAgent.label,
+      issueNumber: work.identity.number,
+      repo: work.identity.repo,
+      requestedAt: now,
+      envelope,
+      displayWorktreePath: nativeWt,
+      statusFile: chosenAgent.runtime === "wsl" ? toWslMountPath(statusFile) : statusFile,
+      indexFile: chosenAgent.runtime === "wsl" ? toWslMountPath(indexFile) : indexFile,
+    };
+
+    await fs.writeFile(jobFile, `${JSON.stringify(jobPayload, null, 2)}\n`, "utf8");
+    await fs.writeFile(
+      statusFile,
+      `${JSON.stringify(
+        {
+          repo: work.identity.repo,
+          issueNumber: work.identity.number,
+          prNumber: prNum,
+          prUrl,
+          phase: "starting",
+          requestId,
+          targetId,
+          targetLabel: chosenAgent.label,
+          worktreePath: nativeWt,
+          requestedAt: now,
+          startedAt: now,
+          updatedAt: now,
+        },
+        null,
+        2,
+      )}\n`,
+      "utf8",
+    );
+
+    if (this.customSpawnWorker) {
+      await this.customSpawnWorker({
+        runtime: chosenAgent.runtime,
+        workerScript,
+        jobFile,
+        workerLogFile,
+      });
+    } else {
+      await this.spawnRealDetachedWorker({
+        runtime: chosenAgent.runtime,
+        workerScript,
+        jobFile,
+        workerLogFile,
+      });
+    }
+
+    // Wait briefly (up to 8s) for initial worker acknowledgment or early failure
+    let latest: {
+      requestId?: string;
+      handoffId?: string;
+      turnId?: string;
+      phase?: string;
+      errorMessage?: string;
+    } | null = null;
+    const deadline = Date.now() + 8_000;
+    while (Date.now() < deadline) {
+      await delay(400);
+      try {
+        const s = JSON.parse((await fs.readFile(statusFile, "utf8")).replace(/^\uFEFF/, ""));
+        if (s && s.requestId === requestId) {
+          latest = s;
+          if (s.phase === "failed") {
+            throw Object.assign(
+              new Error(
+                `Ajan oturumu başlatılırken hata verdi (${chosenAgent.label}): ${s.errorMessage ?? "worker logunu kontrol edin"}`,
+              ),
+              { code: "AGENT_WORKER_FAILED" },
+            );
+          }
+          if (s.handoffId || s.phase === "running" || s.phase === "settled") {
+            break;
+          }
+        }
+      } catch (err) {
+        if ((err as { code?: string }).code === "AGENT_WORKER_FAILED") throw err;
+      }
+    }
+
+    const newOwner: AgentOwner = {
+      kind: "local",
+      provider: chosenAgent.transport,
+      targetId,
+      label: chosenAgent.label,
+      shortLabel: shortLocalLabel(targetId, chosenAgent.label),
+      handoffId: latest?.handoffId ?? null,
+      requestId,
+      turnId: latest?.turnId ?? null,
+      turnNumber: 1,
+      worktreePath: nativeWt,
+    };
+
+    if (work.ownership.activeOwner.handoffId || work.ownership.activeOwner.kind === "robo") {
+      work.transferOwnership(
+        newOwner,
+        `Mevcut çalışma dizini üzerinde ${chosenAgent.label} oturumu başlatıldı.`,
+        now,
+      );
+    } else {
+      work.ownership.activeOwner = { ...newOwner };
+    }
+    work.bridgeFacts.phase =
+      latest?.phase === "settled" || latest?.phase === "published" ? latest.phase : "running";
+    work.appendTurn({
+      turnId: `live_start_${intent.intentId}`,
+      handoffId: latest?.handoffId ?? requestId,
+      turnNumber: 1,
+      speaker: "user",
+      ownerKind: "local",
+      ownerLabel: `Operatör → ${newOwner.shortLabel}`,
+      markdownReply: promptText,
+      createdAt: now,
+    });
+
+    return {
+      ok: true,
+      intentId: intent.intentId,
+      caseKey: work.identity.caseKey,
+      actionId: intent.actionId,
+      summary: `${chosenAgent.label} işçisi mevcut çalışma dizini (${path.basename(nativeWt)}) üzerinde başlatıldı.`,
+      updatedAt: now,
+    };
+  }
+
+  private async spawnRealDetachedWorker(params: {
+    runtime: "win32" | "wsl";
+    workerScript: string;
+    jobFile: string;
+    workerLogFile: string;
+  }): Promise<void> {
+    let file = process.execPath;
+    let args: string[];
+    if (params.runtime === "wsl") {
+      const setup =
+        'export PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:$PATH"; for d in "$HOME"/.ocm/envs/daily/.openclaw "$HOME"/.ocm/envs/*/.openclaw "$HOME"/.openclaw; do if [ -f "$d/openclaw.json" ]; then export OPENCLAW_STATE_DIR="$d"; break; fi; done; exec node "$@"';
+      file = "wsl.exe";
+      args = [
+        "-e",
+        "bash",
+        "-lc",
+        setup,
+        "radar-worker",
+        toWslMountPath(params.workerScript),
+        "--job-file",
+        toWslMountPath(params.jobFile),
+      ];
+    } else {
+      args = [params.workerScript, "--job-file", params.jobFile];
+    }
+
+    const logFh = await fs.open(params.workerLogFile, "a");
+    try {
+      const child = spawn(file, args, {
+        detached: true,
+        stdio: ["ignore", logFh.fd, logFh.fd],
+        windowsHide: true,
+      });
+      await new Promise<void>((resolve, reject) => {
+        child.once("spawn", () => resolve());
+        child.once("error", reject);
+      });
+      child.unref();
+    } finally {
+      await logFh.close();
+    }
+  }
+}

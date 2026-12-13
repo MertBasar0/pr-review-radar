@@ -1,9 +1,17 @@
 import readline from "node:readline";
 import type { Readable, Writable } from "node:stream";
-import type { IntentMessage, WorkCaseView } from "../../contracts/types.ts";
-import { ALLOWED_INTENT_ACTIONS } from "../../contracts/types.ts";
+import type {
+  DetectedAgentTargetView,
+  IntentMessage,
+  SurfaceDiscoverySnapshot,
+  WorkCaseView,
+} from "../../contracts/types.ts";
+import { ALLOWED_INTENT_ACTIONS, canonicalCaseKey } from "../../contracts/types.ts";
+import { ExternalSessionDiscovery } from "../adapters/external-session-discovery.ts";
 import type { LiveMutationAdapter } from "../adapters/live-mutation-adapter.ts";
+import { SurfaceDiscoveryAdapter } from "../adapters/surface-discovery-adapter.ts";
 import { ActionArbitrator } from "../domain/action-arbitrator.ts";
+import { WorkCase } from "../domain/work-case.ts";
 import { WorkCaseStore } from "../store/work-case-store.ts";
 
 export interface RpcRequest {
@@ -25,6 +33,9 @@ const ALLOWED_RPC_METHODS: ReadonlySet<string> = new Set([
   "cases.get",
   "cases.importLegacy",
   "intent.dispatch",
+  "surface.get",
+  "surface.analyze",
+  "surface.startIssue",
   "ping",
 ]);
 
@@ -38,16 +49,45 @@ export class OdakSahnesiSidecar {
   readonly arbitrator: ActionArbitrator;
   readonly liveAdapter: LiveMutationAdapter | null;
   readonly syncSourceRoot: string | null;
+  readonly sessionDiscovery: ExternalSessionDiscovery | null;
+  readonly surfaceAdapter: SurfaceDiscoveryAdapter | null;
 
   constructor(
     store: WorkCaseStore,
     arbitrator = new ActionArbitrator(),
-    opts: { liveAdapter?: LiveMutationAdapter | null; syncSourceRoot?: string | null } = {},
+    opts: {
+      liveAdapter?: LiveMutationAdapter | null;
+      syncSourceRoot?: string | null;
+      sessionDiscovery?: ExternalSessionDiscovery | null;
+      surfaceAdapter?: SurfaceDiscoveryAdapter | null;
+    } = {},
   ) {
     this.store = store;
     this.arbitrator = arbitrator;
     this.liveAdapter = opts.liveAdapter ?? null;
     this.syncSourceRoot = opts.syncSourceRoot ?? null;
+    this.sessionDiscovery = opts.sessionDiscovery ?? null;
+    this.surfaceAdapter = opts.surfaceAdapter ?? null;
+  }
+
+  private async enrichViews(rawViews: WorkCaseView[]): Promise<WorkCaseView[]> {
+    if (!this.sessionDiscovery) return rawViews;
+    return await this.sessionDiscovery.enrichCaseViews(rawViews);
+  }
+
+  private async readAuxState(): Promise<{
+    agentTargets: DetectedAgentTargetView[];
+    discovery: SurfaceDiscoverySnapshot | null;
+  }> {
+    const [agentTargets, discovery] = await Promise.all([
+      this.sessionDiscovery
+        ? this.sessionDiscovery.readDetectedAgentTargets(this.syncSourceRoot, {
+            roboAvailable: this.arbitrator.roboAvailable,
+          })
+        : Promise.resolve([]),
+      this.surfaceAdapter ? this.surfaceAdapter.readSnapshot() : Promise.resolve(null),
+    ]);
+    return { agentTargets, discovery };
   }
 
   async handleRequest(req: RpcRequest): Promise<RpcResponse> {
@@ -74,10 +114,90 @@ export class OdakSahnesiSidecar {
           await this.store.syncFromLegacyHudRoot(this.syncSourceRoot);
         }
         const includeArchived = Boolean(req.params?.includeArchived);
-        const views: WorkCaseView[] = this.store
+        const projected: WorkCaseView[] = this.store
           .listCases({ includeArchived })
           .map((c) => this.arbitrator.projectView(c));
-        return { jsonrpc: "2.0", id, result: { cases: views } };
+        const [views, aux] = await Promise.all([
+          this.enrichViews(projected),
+          this.readAuxState(),
+        ]);
+        return {
+          jsonrpc: "2.0",
+          id,
+          result: {
+            cases: views,
+            agentTargets: aux.agentTargets,
+            discovery: aux.discovery,
+          },
+        };
+      }
+
+      if (req.method === "surface.get") {
+        const aux = await this.readAuxState();
+        return { jsonrpc: "2.0", id, result: aux };
+      }
+
+      if (req.method === "surface.analyze") {
+        if (!this.surfaceAdapter) {
+          throw Object.assign(new Error("Yüzey analiz adaptörü yapılandırılmamış."), {
+            code: "SURFACE_ADAPTER_UNAVAILABLE",
+          });
+        }
+        const topic = String(req.params?.topic ?? "");
+        const agent = req.params?.agent ? String(req.params.agent) : "auto";
+        this.surfaceAdapter.startSurfaceAnalysis({ topic, agent });
+        const discovery = await this.surfaceAdapter.readSnapshot();
+        return { jsonrpc: "2.0", id, result: { ok: true, discovery } };
+      }
+
+      if (req.method === "surface.startIssue") {
+        const repo = String(req.params?.repo ?? "openclaw/openclaw").trim().toLowerCase();
+        const issueNumber = Number(req.params?.issueNumber ?? 0);
+        const title = String(req.params?.title ?? `#${issueNumber}`).trim();
+        const url = req.params?.url ? String(req.params.url) : `https://github.com/${repo}/issues/${issueNumber}`;
+        const targetAgentId = String(req.params?.targetAgentId ?? "").trim();
+        const postClaimComment = Boolean(req.params?.postClaimComment);
+        const messageText = req.params?.messageText ? String(req.params.messageText) : undefined;
+        const intentId = String(req.params?.intentId ?? `surface_start_${Date.now()}`);
+
+        const caseKey = canonicalCaseKey(repo, issueNumber);
+        let work = this.store.getCase(caseKey);
+        if (!work) {
+          work = new WorkCase({
+            repo,
+            number: issueNumber,
+            originKind: "issue",
+            caseRole: "issue_work",
+            title,
+            url,
+          });
+          this.store.upsertCase(work);
+        }
+
+        const startIntent: IntentMessage = {
+          intentId,
+          caseKey,
+          actionId: "claim_and_start_local",
+          ...(targetAgentId ? { targetAgentId } : {}),
+          postClaimComment,
+          ...(messageText ? { messageText } : {}),
+        };
+
+        const liveReceipt = this.liveAdapter
+          ? await this.liveAdapter.executeIfApplicable(work, startIntent, this.arbitrator)
+          : null;
+        const receipt = liveReceipt ?? this.arbitrator.executeIntent(work, startIntent);
+        this.store.upsertCase(work);
+        this.store.recordReceipt(receipt);
+        const [enriched] = await this.enrichViews([this.arbitrator.projectView(work)]);
+        return {
+          jsonrpc: "2.0",
+          id,
+          result: {
+            receipt,
+            case: enriched,
+          },
+        };
       }
 
       if (req.method === "cases.get") {
@@ -169,12 +289,13 @@ export class OdakSahnesiSidecar {
         const receipt = liveReceipt ?? this.arbitrator.executeIntent(work, intent);
         this.store.upsertCase(work);
         this.store.recordReceipt(receipt);
+        const [enriched] = await this.enrichViews([this.arbitrator.projectView(work)]);
         return {
           jsonrpc: "2.0",
           id,
           result: {
             receipt,
-            case: this.arbitrator.projectView(work),
+            case: enriched,
             idempotentReplay: false,
           },
         };

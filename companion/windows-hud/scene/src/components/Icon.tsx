@@ -21,7 +21,9 @@ export type IconName =
   | "refresh"
   | "dot"
   | "eye"
-  | "search";
+  | "search"
+  | "compass"
+  | "spark";
 
 export interface IconProps {
   name: IconName;
@@ -182,6 +184,17 @@ function renderPath(name: IconName): JSX.Element {
           <circle cx="7.2" cy="7.2" r="4.4" />
           <path d="M10.5 10.5L13.8 13.8" />
         </>
+      );
+    case "compass":
+      return (
+        <>
+          <circle cx="8" cy="8" r="5.8" />
+          <path d="M10.8 5.2L9.2 9.2L5.2 10.8L6.8 6.8L10.8 5.2Z" />
+        </>
+      );
+    case "spark":
+      return (
+        <path d="M8 1.8L9.6 6.4L14.2 8L9.6 9.6L8 14.2L6.4 9.6L1.8 8L6.4 6.4L8 1.8Z" />
       );
   }
 }

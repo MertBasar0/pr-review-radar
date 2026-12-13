@@ -1,7 +1,9 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { ExternalSessionDiscovery } from "../adapters/external-session-discovery.ts";
 import { LiveMutationAdapter } from "../adapters/live-mutation-adapter.ts";
+import { SurfaceDiscoveryAdapter } from "../adapters/surface-discovery-adapter.ts";
 import { ActionArbitrator } from "../domain/action-arbitrator.ts";
 import { buildEmpiricalDemoCases } from "../store/demo-seed.ts";
 import { WorkCaseStore } from "../store/work-case-store.ts";
@@ -51,9 +53,17 @@ const liveAdapter = new LiveMutationAdapter({
   ...(syncSource ? { configSourceRoot: syncSource } : {}),
 });
 
+const sessionDiscovery = new ExternalSessionDiscovery({ hudRoot });
+const surfaceAdapter = new SurfaceDiscoveryAdapter({
+  hudRoot,
+  ...(syncSource ? { stateSourceRoot: syncSource } : {}),
+});
+
 const sidecar = new OdakSahnesiSidecar(store, arbitrator, {
   liveAdapter,
   syncSourceRoot: syncSource,
+  sessionDiscovery,
+  surfaceAdapter,
 });
 const rl = sidecar.attachStdio(process.stdin, process.stdout);
 

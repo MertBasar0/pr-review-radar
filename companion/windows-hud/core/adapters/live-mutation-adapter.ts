@@ -13,6 +13,7 @@ import type {
 import { scrubPublicationText } from "../../contracts/types.ts";
 import type { ActionArbitrator } from "../domain/action-arbitrator.ts";
 import type { WorkCase } from "../domain/work-case.ts";
+import { LocalAgentBridge } from "./local-agent-bridge.ts";
 import { isHudManagedWorktreePath } from "./local-worktree-discovery.ts";
 
 const execFileAsync = promisify(execFile);
@@ -38,6 +39,7 @@ export interface LiveMutationOptions {
   hudRoot: string;
   configSourceRoot?: string;
   runner?: CommandRunner;
+  agentBridge?: LocalAgentBridge | null;
 }
 
 interface HudLiveConfig {
@@ -75,6 +77,7 @@ export class LiveMutationAdapter {
   readonly enabled: boolean;
   readonly hudRoot: string;
   readonly configSourceRoot: string;
+  readonly agentBridge: LocalAgentBridge;
   private readonly run: CommandRunner;
 
   constructor(opts: LiveMutationOptions) {
@@ -82,6 +85,13 @@ export class LiveMutationAdapter {
     this.hudRoot = opts.hudRoot;
     this.configSourceRoot = opts.configSourceRoot ?? opts.hudRoot;
     this.run = opts.runner ?? defaultRunner;
+    this.agentBridge =
+      opts.agentBridge ??
+      new LocalAgentBridge({
+        hudRoot: this.hudRoot,
+        stateSourceRoot: this.configSourceRoot,
+        runner: this.run,
+      });
   }
 
   private async readLiveConfig(): Promise<HudLiveConfig> {
@@ -189,6 +199,10 @@ export class LiveMutationAdapter {
 
     if (intent.actionId === "archive_and_clean" && intent.cleanDisk) {
       return await this.executeProtectedCleanup(work, intent);
+    }
+
+    if (this.agentBridge.handlesIntent(work, intent)) {
+      return await this.agentBridge.execute(work, intent);
     }
 
     return null;

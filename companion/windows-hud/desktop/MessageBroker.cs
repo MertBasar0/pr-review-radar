@@ -24,6 +24,8 @@ internal sealed class MessageBroker
         "window.setTopmost",
         "window.minimizeToTray",
         "clipboard.writeText",
+        "surface.analyze",
+        "surface.startIssue",
     };
 
     private static readonly HashSet<string> AllowedActionIds = new(StringComparer.Ordinal)
@@ -183,6 +185,14 @@ internal sealed class MessageBroker
             case "intent.dispatch":
                 await HandleIntentDispatchAsync(root).ConfigureAwait(false);
                 break;
+
+            case "surface.analyze":
+                await HandleSurfaceAnalyzeAsync(root).ConfigureAwait(false);
+                break;
+
+            case "surface.startIssue":
+                await HandleSurfaceStartIssueAsync(root).ConfigureAwait(false);
+                break;
         }
     }
 
@@ -201,7 +211,10 @@ internal sealed class MessageBroker
                 return;
             }
 
-            JsonElement casesArray = rpcDoc.RootElement.GetProperty("result").GetProperty("cases");
+            JsonElement resultEl = rpcDoc.RootElement.GetProperty("result");
+            JsonElement casesArray = resultEl.GetProperty("cases");
+            JsonElement agentTargetsEl = resultEl.TryGetProperty("agentTargets", out JsonElement at) ? at : default;
+            JsonElement discoveryEl = resultEl.TryGetProperty("discovery", out JsonElement ds) ? ds : default;
             int yourTurn = 0;
             if (casesArray.ValueKind == JsonValueKind.Array)
             {
@@ -223,6 +236,8 @@ internal sealed class MessageBroker
                 payload = new
                 {
                     cases = casesArray,
+                    agentTargets = agentTargetsEl.ValueKind == JsonValueKind.Undefined ? (object?)null : agentTargetsEl,
+                    discovery = discoveryEl.ValueKind == JsonValueKind.Undefined ? (object?)null : discoveryEl,
                     selectedCaseKey = _selectedCaseKey,
                     layoutMode = metrics.LayoutMode,
                     windowWidthDip = metrics.WidthDip,
@@ -301,6 +316,15 @@ internal sealed class MessageBroker
 
             JsonElement result = rpcDoc.RootElement.GetProperty("result");
             JsonElement receipt = result.GetProperty("receipt");
+            if (receipt.TryGetProperty("clipboardText", out JsonElement clipEl) &&
+                clipEl.ValueKind == JsonValueKind.String)
+            {
+                string clipText = clipEl.GetString() ?? string.Empty;
+                if (!string.IsNullOrEmpty(clipText) && clipText.Length <= 32_768)
+                {
+                    _writeClipboard(clipText);
+                }
+            }
             JsonElement updatedCase = result.TryGetProperty("case", out JsonElement c) ? c : default;
             bool replay = result.TryGetProperty("idempotentReplay", out JsonElement r) && r.ValueKind == JsonValueKind.True;
 
@@ -321,6 +345,121 @@ internal sealed class MessageBroker
         catch (Exception ex)
         {
             PostIntentError("BROKER_DISPATCH_ERROR", ex.Message);
+        }
+    }
+
+    private async Task HandleSurfaceAnalyzeAsync(JsonElement root)
+    {
+        string topic = root.TryGetProperty("topic", out JsonElement tEl) && tEl.ValueKind == JsonValueKind.String
+            ? (tEl.GetString() ?? string.Empty)
+            : string.Empty;
+        string agent = root.TryGetProperty("agent", out JsonElement aEl) && aEl.ValueKind == JsonValueKind.String
+            ? (aEl.GetString() ?? "auto")
+            : "auto";
+
+        try
+        {
+            using JsonDocument rpcDoc = await _sidecar
+                .CallAsync("surface.analyze", new { topic, agent })
+                .ConfigureAwait(false);
+
+            if (rpcDoc.RootElement.TryGetProperty("error", out JsonElement errEl))
+            {
+                string msg = errEl.TryGetProperty("message", out JsonElement m) ? (m.GetString() ?? "Analiz başlatılamadı.") : "Analiz başlatılamadı.";
+                PostIntentError("SURFACE_ANALYZE_ERROR", msg);
+                return;
+            }
+
+            await BroadcastFullStateAsync(resync: false).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            PostIntentError("SURFACE_ANALYZE_EXCEPTION", ex.Message);
+        }
+    }
+
+    private async Task HandleSurfaceStartIssueAsync(JsonElement root)
+    {
+        try
+        {
+            string repo = root.TryGetProperty("repo", out JsonElement rEl) && rEl.ValueKind == JsonValueKind.String
+                ? (rEl.GetString() ?? "openclaw/openclaw")
+                : "openclaw/openclaw";
+            int issueNumber = root.TryGetProperty("issueNumber", out JsonElement nEl) && nEl.TryGetInt32(out int parsedNum)
+                ? parsedNum
+                : 0;
+            string title = root.TryGetProperty("title", out JsonElement ttEl) && ttEl.ValueKind == JsonValueKind.String
+                ? (ttEl.GetString() ?? $"#{issueNumber}")
+                : $"#{issueNumber}";
+            string? url = root.TryGetProperty("url", out JsonElement uEl) && uEl.ValueKind == JsonValueKind.String
+                ? uEl.GetString()
+                : null;
+            string targetAgentId = root.TryGetProperty("targetAgentId", out JsonElement agEl) && agEl.ValueKind == JsonValueKind.String
+                ? (agEl.GetString() ?? string.Empty)
+                : string.Empty;
+            bool postClaimComment = root.TryGetProperty("postClaimComment", out JsonElement clEl) &&
+                clEl.ValueKind == JsonValueKind.True;
+            string? messageText = root.TryGetProperty("messageText", out JsonElement mEl) && mEl.ValueKind == JsonValueKind.String
+                ? mEl.GetString()
+                : null;
+            string intentId = root.TryGetProperty("intentId", out JsonElement idEl) && idEl.ValueKind == JsonValueKind.String
+                ? (idEl.GetString() ?? $"surf_{Guid.NewGuid():N}")
+                : $"surf_{Guid.NewGuid():N}";
+
+            using JsonDocument rpcDoc = await _sidecar
+                .CallAsync("surface.startIssue", new
+                {
+                    repo,
+                    issueNumber,
+                    title,
+                    url,
+                    targetAgentId,
+                    postClaimComment,
+                    messageText,
+                    intentId,
+                })
+                .ConfigureAwait(false);
+
+            if (rpcDoc.RootElement.TryGetProperty("error", out JsonElement errEl))
+            {
+                string msg = errEl.TryGetProperty("message", out JsonElement m) ? (m.GetString() ?? "Issue başlatılamadı.") : "Issue başlatılamadı.";
+                PostIntentError("SURFACE_START_ERROR", msg);
+                return;
+            }
+
+            JsonElement result = rpcDoc.RootElement.GetProperty("result");
+            JsonElement receipt = result.GetProperty("receipt");
+            if (receipt.TryGetProperty("clipboardText", out JsonElement clipEl) &&
+                clipEl.ValueKind == JsonValueKind.String)
+            {
+                string clipText = clipEl.GetString() ?? string.Empty;
+                if (!string.IsNullOrEmpty(clipText) && clipText.Length <= 32_768)
+                {
+                    _writeClipboard(clipText);
+                }
+            }
+            if (receipt.TryGetProperty("caseKey", out JsonElement ckEl) && ckEl.ValueKind == JsonValueKind.String)
+            {
+                _selectedCaseKey = ckEl.GetString();
+            }
+
+            await BroadcastFullStateAsync(resync: false).ConfigureAwait(false);
+            string resultMsg = JsonSerializer.Serialize(new
+            {
+                type = "host.intentResult",
+                payload = new
+                {
+                    ok = true,
+                    receipt,
+                    updatedCase = result.TryGetProperty("case", out JsonElement c) ? c : (object?)null,
+                    idempotentReplay = false,
+                },
+            });
+            _postJsonToScene(resultMsg);
+        }
+        catch (Exception ex)
+        {
+            PostIntentError("SURFACE_START_EXCEPTION", ex.Message);
         }
     }
 

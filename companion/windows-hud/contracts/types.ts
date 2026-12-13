@@ -321,6 +321,83 @@ export interface ResponseStagePayload {
   closureTargets?: CleanupTarget[];
 }
 
+export interface PriorAssistantSessionHint {
+  assistantKind: "antigravity" | "codex" | "claude" | "clawhandoff";
+  sessionId: string;
+  label: string;
+  summary: string | null;
+  cwd: string | null;
+  matchedBy: "worktree" | "pr_number" | "branch";
+  lastActivityAt: string;
+  canContinueInHud: boolean;
+}
+
+export interface DetectedAgentTargetView {
+  id: string;
+  label: string;
+  runtime: "win32" | "wsl" | "ide";
+  transport: "codex" | "acp" | "ide_clipboard";
+  ready: boolean;
+  supportsWorktree: boolean;
+}
+
+export interface SurfaceOpportunityView {
+  title: string;
+  detail: string;
+  refs: string[];
+  primaryIssueNumber: number | null;
+}
+
+export interface SurfaceOpenIssueView {
+  number: number;
+  title: string;
+  author: string | null;
+  commentsCount: number;
+  labels: string[];
+  priority: string | null;
+  rating: string | null;
+  noNewFixPr: boolean;
+  updatedAt: string | null;
+  url: string;
+}
+
+export interface CandidateIssueView {
+  number: number;
+  repo: string;
+  title: string;
+  priorityFocus: boolean;
+  priority: string | null;
+  issueRating: string | null;
+  impactLabels: string[];
+  extractedPaths: string[];
+  url: string;
+}
+
+export interface SurfaceDiscoverySnapshot {
+  brief: {
+    topic: string;
+    title: string;
+    repo: string;
+    generatedAt: string;
+    generatedBy: string;
+    counts: {
+      mergedPrsSampled: number;
+      openPrs: number;
+      openIssues: number;
+      localMatchedFiles: number;
+    };
+    statusCommentary: string;
+    watchedPaths: string[];
+    opportunities: SurfaceOpportunityView[];
+    openIssues: SurfaceOpenIssueView[];
+    activeDevelopers: Array<{ handle: string; stats: string; roleSummary: string }>;
+  } | null;
+  candidates: CandidateIssueView[];
+  analysisRunning: boolean;
+  analysisTopic: string | null;
+  analysisError: string | null;
+}
+
 export interface WorkCaseView {
   identity: WorkIdentity;
   urgency: "your_turn" | "waiting" | "archived";
@@ -328,6 +405,7 @@ export interface WorkCaseView {
   activeDomainLabel: string;
   activeOwner: AgentOwner;
   pausedOwners: PausedOwnerRecord[];
+  priorSessions?: PriorAssistantSessionHint[];
   ownershipEnvelopeBadge: string;
   telemetry: {
     prNumber: number | null;
@@ -364,6 +442,8 @@ export interface IntentMessage {
   consultId?: string;
   consultTurnNumber?: number;
   nextOwner?: AgentOwner;
+  targetAgentId?: string;
+  postClaimComment?: boolean;
   pausedId?: string;
   cleanDisk?: boolean;
 }
@@ -383,6 +463,7 @@ export interface ActionReceipt {
   actionId: ActionId;
   summary: string;
   errorCode?: string;
+  clipboardText?: string;
   sharedFateTargets?: SharedFateReceiptEntry[];
   updatedAt: string;
 }
