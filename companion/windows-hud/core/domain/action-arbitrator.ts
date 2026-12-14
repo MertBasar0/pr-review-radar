@@ -13,6 +13,7 @@ import type {
 } from "../../contracts/types.ts";
 import { ALLOWED_INTENT_ACTIONS, scrubPublicationText } from "../../contracts/types.ts";
 import { buildActionCatalog, type WorkAction } from "../actions/work-actions.ts";
+import { computeCaseVerdict } from "./case-verdict.ts";
 import { createOrderedDomains, type WorkDomain } from "./domains.ts";
 import type { WorkCase } from "./work-case.ts";
 
@@ -520,8 +521,11 @@ export class ActionArbitrator {
         ? `Üretim ${work.gitFacts.productionLocDelta ?? 0} / Test +${work.gitFacts.testLocDelta ?? 0}`
         : null;
 
+    const verdict = computeCaseVerdict(work, res.responseStage, urgency);
+
     return {
       identity: snap.identity,
+      verdict,
       urgency,
       activeDomain: res.activeDomain.domainId,
       activeDomainLabel: res.activeDomain.label,

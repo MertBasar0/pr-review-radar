@@ -6,7 +6,6 @@ import type {
   SurfaceOpenIssueView,
   SurfaceOpportunityView,
 } from "../../../contracts/types.ts";
-import { Icon } from "./Icon.tsx";
 
 export interface SurfaceIssuePick {
   repo: string;
@@ -43,302 +42,209 @@ export function SurfaceDiscoveryPane({
   };
 
   return (
-    <main className="stage-column discovery-stage" aria-label="Hedef yüzey ve potansiyel issue keşif sahnesi">
-      <section className="ownership-spine" aria-label="Yüzey odak analiz çubuğu">
-        <div className="spine-row-main">
-          <div className="owner-badges">
-            <span className="owner-capsule tone-primary">
-              <Icon name="compass" size={13} />
-              <span>Yüzey & Potansiyel Issue Keşfi</span>
-            </span>
-            {brief ? (
-              <span className="meta-chip mono">
-                {brief.repo} · {brief.counts.openIssues} açık issue · {brief.counts.openPrs} açık PR ·{" "}
-                {brief.counts.localMatchedFiles} dosya
-              </span>
-            ) : null}
-          </div>
-
-          <button type="button" className="btn-ghost" onClick={onCloseDiscovery}>
-            <Icon name="close" size={12} />
-            <span>Vaka Sahnesine Dön</span>
+    <main className="ds-stage" aria-label="Hedef yüzey ve potansiyel issue keşfi">
+      <div className="ds-discovery">
+        <div className="ds-discovery-top">
+          <span className="ds-signature">
+            ◎ Yüzey keşfi · sahiplenmeden önce
+            {brief ? ` · ${brief.repo}` : ""}
+          </span>
+          <button type="button" className="ds-btn" onClick={onCloseDiscovery}>
+            Vaka sahnesine dön
           </button>
         </div>
 
-        <form className="surface-analyze-form" onSubmit={handleAnalyzeSubmit}>
+        <h1>Hedef yüzeylerde açık fırsatlar</h1>
+
+        <form className="ds-discovery-form" onSubmit={handleAnalyzeSubmit}>
           <label htmlFor="surface-topic-input" className="sr-only">
             Analiz edilecek hedef kod yüzeyi veya konu
           </label>
           <input
             id="surface-topic-input"
             type="text"
-            className="surface-topic-input"
-            placeholder="Hedef yüzeyi yaz (örn: sessions_spawn subagents, clawhub templates, gateway auth)…"
+            className="ds-search"
+            placeholder="Hedef yüzey ya da konu (ör. sessions_spawn subagents, clawhub templates, gateway auth)…"
             value={topicInput}
             onInput={(e) => setTopicInput((e.target as HTMLInputElement).value)}
           />
           <button
             type="submit"
-            className="btn-send-chat"
+            className="ds-btn ds-btn-strong"
             disabled={busy || Boolean(discovery?.analysisRunning) || !topicInput.trim()}
           >
-            <Icon name={discovery?.analysisRunning ? "clock" : "spark"} size={13} />
-            <span>
-              {discovery?.analysisRunning
-                ? `Analiz ediliyor (${discovery.analysisTopic ?? "…"})`
-                : "Yüzeyi Analiz Et"}
-            </span>
+            {discovery?.analysisRunning
+              ? `Analiz ediliyor (${discovery.analysisTopic ?? "…"})`
+              : "Analiz et"}
           </button>
         </form>
 
         {discovery?.analysisError ? (
-          <div className="check-row tone-err">
-            <strong>Yüzey Analizi Hatası:</strong> <span>{discovery.analysisError}</span>
+          <div className="ds-verdict" data-tone="err">
+            <span className="ds-verdict-stamp">HATA</span>
+            <span className="ds-verdict-text">{discovery.analysisError}</span>
           </div>
         ) : null}
-      </section>
 
-      <div className="turn-scroll-stage">
-        {/* 1. 5-Gate Vetted Clean Candidate Issues (`watch-report.json` -> `activeCandidates`) */}
-        <section className="discovery-section" aria-label="5 kapı onaylı temiz aday issue listesi">
-          <div className="discovery-section-head">
-            <h2>5 Kapı Onaylı Temiz Aday Issue&apos;lar ({candidates.length})</h2>
-            <span className="meta-chip">watch-report · doğrudan sahiplenmeye uygun</span>
-          </div>
-
+        {/* 1. 5-Gate Vetted Clean Candidates */}
+        <div>
+          <h2>5 kapı onaylı temiz aday issue&apos;lar · {candidates.length}</h2>
           {candidates.length === 0 ? (
-            <div className="discovery-empty-card">
-              Şu an tarayıcı kuyruğunda bekleyen yeni 5-kapı onaylı aday issue yok; aşağıdaki{" "}
-              <strong>Hedef Yüzey Raporu</strong> fırsatlarını ve açık yüzey issue&apos;larını
-              inceleyebilir veya yukarıdan yeni bir kod yüzeyi taratabilirsiniz.
-            </div>
+            <p className="ds-label">
+              Şu an kuyrukta yeni 5-kapı onaylı aday yok; aşağıdaki yüzey fırsatlarını inceleyebilir
+              veya yukarıdan yeni bir yüzey taratabilirsin.
+            </p>
           ) : (
-            <div className="discovery-grid">
+            <div className="ds-disc-list">
               {candidates.map((cand: CandidateIssueView) => (
-                <article key={`${cand.repo}#${cand.number}`} className="discovery-card">
-                  <div className="discovery-card-top">
-                    <div className="owner-badges">
-                      <a
-                        href={cand.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="pill-stat tone-primary mono discovery-link"
-                      >
-                        #{cand.number}
-                      </a>
-                      {cand.priorityFocus ? (
-                        <span className="pill-stat tone-warn">Öncelikli Alan</span>
-                      ) : null}
-                      {cand.priority ? (
-                        <span className="pill-stat tone-err mono">{cand.priority}</span>
-                      ) : null}
-                      {cand.issueRating ? (
-                        <span className="meta-chip">{cand.issueRating}</span>
-                      ) : null}
-                    </div>
-
-                    <button
-                      type="button"
-                      className="btn-send-chat"
-                      onClick={() =>
-                        onPickIssueToStart({
-                          repo: cand.repo,
-                          issueNumber: cand.number,
-                          title: cand.title,
-                          url: cand.url,
-                        })
-                      }
+                <article key={`${cand.repo}#${cand.number}`} className="ds-disc-item">
+                  <div className="ds-disc-meta">
+                    <a
+                      href={cand.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="ds-case-num"
                     >
-                      <Icon name="terminal" size={12} />
-                      <span>Asistanla Başlat</span>
-                    </button>
+                      #{cand.number}
+                    </a>
+                    <span className="ds-stamp" data-tone={cand.priorityFocus ? "sig" : "ok"}>
+                      {cand.priorityFocus ? "ÖNCELİKLİ ADAY" : "TEMİZ ADAY"}
+                    </span>
+                    {cand.priority ? (
+                      <span className="ds-stamp" data-tone="err">
+                        {cand.priority}
+                      </span>
+                    ) : null}
                   </div>
-
-                  <h3 className="discovery-card-title">{cand.title}</h3>
-
+                  <button
+                    type="button"
+                    className="ds-btn ds-btn-strong"
+                    onClick={() =>
+                      onPickIssueToStart({
+                        repo: cand.repo,
+                        issueNumber: cand.number,
+                        title: cand.title,
+                        url: cand.url,
+                      })
+                    }
+                  >
+                    Sahiplen &amp; başlat
+                  </button>
+                  <h3>{cand.title}</h3>
                   {cand.extractedPaths.length > 0 ? (
-                    <div className="discovery-paths mono">
-                      Dosyalar: {cand.extractedPaths.slice(0, 3).join(", ")}
-                    </div>
+                    <p className="mono">{cand.extractedPaths.slice(0, 3).join(" · ")}</p>
                   ) : null}
                 </article>
               ))}
             </div>
           )}
-        </section>
+        </div>
 
-        {/* 2. Target Surface Focus Brief (`surface-brief.json`) */}
+        {/* 2. Surface Focus Brief */}
         {brief ? (
           <>
-            <section className="discovery-section" aria-label="Hedef yüzey mevcut durumu ve katkı fırsatları">
-              <div className="discovery-section-head">
-                <div>
-                  <div className="case-heading-eyebrow">
-                    <span className="mono">Odak Konusu: {brief.topic}</span>
-                    <span>·</span>
-                    <span>Üreten: {brief.generatedBy}</span>
-                  </div>
-                  <h2>{brief.title}</h2>
-                </div>
-              </div>
-
-              {brief.watchedPaths.length > 0 ? (
-                <div className="discovery-paths mono">
-                  İzlenen yüzey yolları: {brief.watchedPaths.join(" · ")}
-                </div>
-              ) : null}
-
-              {brief.statusCommentary ? (
-                <article className="turn-card">
-                  <div className="turn-card-header">
-                    <strong>Alanın Mevcut Durumu & Mimari Yorum</strong>
-                    <span className="mono">{brief.counts.mergedPrsSampled} birleşmiş PR örneklendi</span>
-                  </div>
-                  <p className="discovery-prose">{brief.statusCommentary}</p>
-                </article>
-              ) : null}
+            <div>
+              <h2>
+                Odak raporu: {brief.topic} · {brief.counts.openIssues} açık issue ·{" "}
+                {brief.counts.localMatchedFiles} eşleşen dosya
+              </h2>
+              {brief.statusCommentary ? <p>{brief.statusCommentary}</p> : null}
 
               {brief.opportunities.length > 0 ? (
-                <div className="discovery-subsection">
-                  <h3>Katkı Sunulabilecek Somut Fırsatlar ({brief.opportunities.length})</h3>
-                  <div className="discovery-grid">
-                    {brief.opportunities.map((opp: SurfaceOpportunityView, idx: number) => (
-                      <article key={`${opp.title}_${idx}`} className="discovery-card tone-opportunity">
-                        <div className="discovery-card-top">
-                          <div className="owner-badges">
-                            <span className="pill-stat tone-ok">
-                              <Icon name="spark" size={11} />
-                              <span>Katkı Fırsatı</span>
-                            </span>
-                            {opp.refs.map((r) => {
-                              const num = r.replace(/[^0-9]/g, "");
-                              return num ? (
-                                <a
-                                  key={r}
-                                  href={`https://github.com/${brief.repo}/issues/${num}`}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="meta-chip mono discovery-link"
-                                >
-                                  {r}
-                                </a>
-                              ) : (
-                                <span key={r} className="meta-chip mono">
-                                  {r}
-                                </span>
-                              );
-                            })}
-                          </div>
-
-                          {opp.primaryIssueNumber ? (
-                            <button
-                              type="button"
-                              className="btn-ghost"
-                              onClick={() =>
-                                onPickIssueToStart({
-                                  repo: brief.repo,
-                                  issueNumber: opp.primaryIssueNumber!,
-                                  title: opp.title,
-                                  url: `https://github.com/${brief.repo}/issues/${opp.primaryIssueNumber}`,
-                                  suggestedPrompt: `${brief.repo}#${opp.primaryIssueNumber} için yüzey fırsatı: ${opp.title}\n\nDetay: ${opp.detail}`,
-                                })
-                              }
-                            >
-                              <Icon name="terminal" size={12} />
-                              <span>#{opp.primaryIssueNumber} Üzerinde Başlat</span>
-                            </button>
-                          ) : null}
-                        </div>
-
-                        <h4 className="discovery-card-title">{opp.title}</h4>
-                        <p className="discovery-card-detail">{opp.detail}</p>
-                      </article>
-                    ))}
-                  </div>
+                <div className="ds-disc-list">
+                  {brief.opportunities.map((opp: SurfaceOpportunityView, idx: number) => (
+                    <article key={`${opp.title}_${idx}`} className="ds-disc-item">
+                      <div className="ds-disc-meta">
+                        <span className="ds-stamp" data-tone="ok">
+                          FIRSAT
+                        </span>
+                        <span className="mono">{opp.refs.join(" ")}</span>
+                      </div>
+                      {opp.primaryIssueNumber ? (
+                        <button
+                          type="button"
+                          className="ds-btn"
+                          onClick={() =>
+                            onPickIssueToStart({
+                              repo: brief.repo,
+                              issueNumber: opp.primaryIssueNumber!,
+                              title: opp.title,
+                              url: `https://github.com/${brief.repo}/issues/${opp.primaryIssueNumber}`,
+                              suggestedPrompt: `${brief.repo}#${opp.primaryIssueNumber} için yüzey fırsatı: ${opp.title}\n\nDetay: ${opp.detail}`,
+                            })
+                          }
+                        >
+                          #{opp.primaryIssueNumber} başlat
+                        </button>
+                      ) : null}
+                      <h3>{opp.title}</h3>
+                      <p>{opp.detail}</p>
+                    </article>
+                  ))}
                 </div>
               ) : null}
-            </section>
+            </div>
 
-            {/* 3. Open Potential Issues on This Target Surface */}
-            <section className="discovery-section" aria-label="Hedef yüzeydeki açık potansiyel issue listesi">
-              <div className="discovery-section-head">
-                <h2>Hedef Yüzeydeki Açık Potansiyel Issue&apos;lar ({brief.openIssues.length})</h2>
-                <span className="meta-chip mono">{brief.repo}</span>
-              </div>
-
-              <div className="discovery-grid">
+            <div>
+              <h2>Yüzeydeki açık issue&apos;lar · {brief.openIssues.length}</h2>
+              <div className="ds-disc-list">
                 {brief.openIssues.map((iss: SurfaceOpenIssueView) => (
-                  <article key={iss.number} className="discovery-card">
-                    <div className="discovery-card-top">
-                      <div className="owner-badges">
-                        <a
-                          href={iss.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="pill-stat tone-primary mono discovery-link"
-                        >
-                          #{iss.number}
-                        </a>
-                        {iss.priority ? (
-                          <span
-                            className={`pill-stat mono ${
-                              iss.priority === "P0" || iss.priority === "P1"
-                                ? "tone-err"
-                                : "tone-warn"
-                            }`}
-                          >
-                            {iss.priority}
-                          </span>
-                        ) : null}
-                        {iss.rating ? <span className="meta-chip">{iss.rating}</span> : null}
-                        {iss.noNewFixPr ? (
-                          <span
-                            className="pill-stat tone-warn"
-                            title="clawsweeper:no-new-fix-pr etiketi mevcut — doğrudan PR açmadan önce yeniden üretim / kapsam analizi önerilir"
-                          >
-                            Önce Analiz / Repro
-                          </span>
-                        ) : null}
-                        <span className="meta-chip mono">
-                          {iss.commentsCount} yorum{iss.author ? ` · @${iss.author}` : ""}
-                        </span>
-                      </div>
-
-                      <button
-                        type="button"
-                        className="btn-send-chat"
-                        onClick={() =>
-                          onPickIssueToStart({
-                            repo: brief.repo,
-                            issueNumber: iss.number,
-                            title: iss.title,
-                            url: iss.url,
-                            ...(iss.noNewFixPr
-                              ? {
-                                  suggestedPrompt: `${brief.repo}#${iss.number} üzerinde 'clawsweeper:no-new-fix-pr' etiketi var. PR açmadan önce kök nedeni, yeniden üretim (repro) matrisini ve sahip modül sınırlarını analiz et.`,
-                                }
-                              : {}),
-                          })
+                  <article key={iss.number} className="ds-disc-item">
+                    <div className="ds-disc-meta">
+                      <a
+                        href={iss.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="ds-case-num"
+                      >
+                        #{iss.number}
+                      </a>
+                      <span
+                        className="ds-stamp"
+                        data-tone={
+                          iss.priority === "P0" || iss.priority === "P1"
+                            ? "err"
+                            : iss.noNewFixPr
+                              ? "warn"
+                              : "run"
                         }
                       >
-                        <Icon name="terminal" size={12} />
-                        <span>Asistanla Başlat</span>
-                      </button>
+                        {iss.noNewFixPr
+                          ? "ÖNCE ANALİZ"
+                          : iss.priority
+                            ? iss.priority
+                            : "AÇIK ISSUE"}
+                      </span>
+                      <span className="ds-label mono">
+                        {iss.commentsCount} yorum{iss.author ? ` · @${iss.author}` : ""}
+                      </span>
                     </div>
-
-                    <h3 className="discovery-card-title">{iss.title}</h3>
+                    <button
+                      type="button"
+                      className="ds-btn"
+                      onClick={() =>
+                        onPickIssueToStart({
+                          repo: brief.repo,
+                          issueNumber: iss.number,
+                          title: iss.title,
+                          url: iss.url,
+                          ...(iss.noNewFixPr
+                            ? {
+                                suggestedPrompt: `${brief.repo}#${iss.number} üzerinde 'clawsweeper:no-new-fix-pr' etiketi var. PR açmadan önce kök nedeni ve sahip modül sınırlarını analiz et.`,
+                              }
+                            : {}),
+                        })
+                      }
+                    >
+                      Asistanla başlat
+                    </button>
+                    <h3>{iss.title}</h3>
                   </article>
                 ))}
               </div>
-            </section>
+            </div>
           </>
-        ) : (
-          <div className="discovery-empty-card">
-            Henüz kayıtlı bir hedef yüzey raporu yok. Yukarıdaki kutuya ilgilendiğiniz kod alanını
-            (ör. <code>sessions_spawn</code>, <code>clawhub templates</code>) yazıp{" "}
-            <strong>Yüzeyi Analiz Et</strong> düğmesine basın.
-          </div>
-        )}
+        ) : null}
       </div>
     </main>
   );

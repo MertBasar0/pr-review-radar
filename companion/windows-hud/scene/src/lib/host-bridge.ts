@@ -10,7 +10,12 @@ import type { WorkCase } from "../../../core/domain/work-case.ts";
 import { buildEmpiricalDemoCases } from "../../../core/store/demo-seed.ts";
 
 export type LayoutMode = "compact" | "wide";
-export type HostThemeId = "obsidian" | "cyberpunk" | "light";
+export type HostThemeId =
+  | "atlas"
+  | "atlas-gece"
+  | "obsidian"
+  | "cyberpunk"
+  | "light";
 
 export interface HostStatePayload {
   cases: WorkCaseView[];

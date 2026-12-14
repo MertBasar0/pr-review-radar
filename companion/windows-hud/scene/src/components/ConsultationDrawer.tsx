@@ -20,7 +20,7 @@ export function ConsultationDrawerContent({
   onInjectTurn,
 }: ConsultationDrawerProps): JSX.Element {
   const [question, setQuestion] = useState("");
-  const peerLabel = caseView.activeOwner.kind === "robo" ? "Yerel Ajan" : "Robo";
+  const peerLabel = caseView.activeOwner.kind === "robo" ? "Yerel Ajan" : "Akran Ajan";
   const attachedSet = new Set(
     caseView.contextAttachments
       .filter((a) => a.consultId && a.consultTurnNumber)
@@ -36,77 +36,59 @@ export function ConsultationDrawerContent({
   };
 
   return (
-    <div className="consult-container">
-      <div className="consult-header">
-        <span className="menu-item-title">
-          <Icon name="consult" />
-          <span>Yan Danışma · {peerLabel}</span>
-        </span>
+    <div className="ds-consult-inner">
+      <div className="ds-consult-head">
+        <strong>{peerLabel} · Yan Danışma</strong>
         <button
           type="button"
-          className="btn-ghost"
+          className="ds-btn"
           aria-label="Yan danışma çekmecesini kapat"
           onClick={onClose}
         >
-          <Icon name="close" size={13} />
-          <span>Kapat</span>
+          Kapat
         </button>
       </div>
 
-      <div className="consult-turns">
-        <div className="check-row tone-ok">
-          <strong>
-            <Icon name="shield" /> İzole Yan Danışma
-          </strong>
-          <span>
-            Aktif sahip <strong>{caseView.activeOwner.shortLabel}</strong> olarak kalır; buradaki
-            hiçbir yanıt siz bağlam olarak ekleyene kadar aktif oturuma karışmaz.
-          </span>
-        </div>
+      <div className="ds-consult-note">
+        İzole oturum: aktif sahip <strong>{caseView.activeOwner.shortLabel}</strong> olarak kalır;
+        buradaki notlar yalnız sen eklersen bağlama geçer.
+      </div>
 
+      <div className="ds-consult-turns">
         {caseView.consultations.length === 0 ||
         caseView.consultations.every((c) => c.turns.length === 0) ? (
-          <div className="check-row tone-neutral">
-            <span>Henüz yan danışma turu yok. Aşağıdan izole bir soru gönderebilirsiniz.</span>
-          </div>
+          <p className="ds-label">Henüz yan danışma sorusu yok. Aşağıdan izole bir soru gönder.</p>
         ) : (
           caseView.consultations.map((thread) =>
             thread.turns.map((turn) => {
               const key = `${thread.consultId}:${turn.turnNumber}`;
               const isAttached = attachedSet.has(key) || Boolean(turn.injectedToActiveOwner);
               return (
-                <article key={key} className="consult-turn-card">
-                  <div className="turn-card-header">
-                    <span className="mono">
-                      {thread.peerLabel} · Tur #{turn.turnNumber}
-                    </span>
+                <article key={key} className="ds-consult-turn">
+                  <div className="ds-consult-q mono">
+                    {thread.peerLabel} · Tur #{turn.turnNumber}
+                    {turn.question ? ` — "${turn.question}"` : ""}
                   </div>
-                  {turn.question ? (
-                    <div>
-                      <strong>Soru:</strong> {turn.question}
-                    </div>
-                  ) : null}
                   <div
                     className="md-prose"
                     dangerouslySetInnerHTML={{ __html: renderSafeMarkdown(turn.answer) }}
                   />
                   <div>
                     {caseView.activeOwner.kind === "unassigned" ? (
-                      <span className="meta-chip">Bağlam eklemek için önce sahip atayın</span>
+                      <span className="ds-label">Bağlam eklemek için önce sahip ata</span>
                     ) : isAttached ? (
-                      <span className="pill-stat tone-ok">
-                        <Icon name="check" size={12} />
-                        <span>✓ Aktif sahibin bağlamında</span>
+                      <span className="ds-stamp" data-tone="ok">
+                        ✓ Aktif sahibin bağlamında
                       </span>
                     ) : (
                       <button
                         type="button"
-                        className="btn-ghost"
+                        className="ds-btn"
                         disabled={busy}
                         onClick={() => onInjectTurn(thread.consultId, turn.turnNumber)}
                       >
                         <Icon name="clip" size={12} />
-                        <span>+ Bu danışma notunu aktif ajana bağlam ekle</span>
+                        <span>+ Bu notu {caseView.activeOwner.shortLabel} bağlamına ekle</span>
                       </button>
                     )}
                   </div>
@@ -117,18 +99,18 @@ export function ConsultationDrawerContent({
         )}
       </div>
 
-      <form className="consult-composer" onSubmit={handleSubmit}>
+      <form className="ds-consult-form" onSubmit={handleSubmit}>
         <label htmlFor={`consult-q-${caseView.identity.number}`} className="sr-only">
           {peerLabel} yan danışma sorusu
         </label>
         <input
           id={`consult-q-${caseView.identity.number}`}
-          className="free-chat-input"
+          className="ds-search"
           placeholder={`${peerLabel} danışma sorusu…`}
           value={question}
           onInput={(e) => setQuestion((e.target as HTMLInputElement).value)}
         />
-        <button type="submit" className="btn-send-chat" disabled={busy || !question.trim()}>
+        <button type="submit" className="ds-btn ds-btn-strong" disabled={busy || !question.trim()}>
           Sor
         </button>
       </form>

@@ -1,7 +1,6 @@
 import type { JSX } from "preact";
 import type { WorkCaseView } from "../../../contracts/types.ts";
 import { renderSafeMarkdown } from "../lib/markdown.ts";
-import { Icon } from "./Icon.tsx";
 
 export interface TurnResponseHandlerProps {
   caseView: WorkCaseView;
@@ -22,7 +21,7 @@ function formatBytesMb(bytes: number): string {
   return `${Math.round(bytes / 1_000_000)} MB`;
 }
 
-export function PolymorphicTurnResponseStage(props: TurnResponseHandlerProps): JSX.Element {
+export function PolymorphicTurnResponseStage(props: TurnResponseHandlerProps): JSX.Element | null {
   const mode = props.caseView.responseStage.mode;
   switch (mode) {
     case "verification_gate":
@@ -41,66 +40,61 @@ export function PolymorphicTurnResponseStage(props: TurnResponseHandlerProps): J
   }
 }
 
-/**
- * Handler 1: FreeConversationStageHandler (`free_conversation`)
- */
 function FreeConversationStageHandler({
   caseView,
   onPickQuickPrompt,
   onCopyText,
-}: TurnResponseHandlerProps): JSX.Element {
+}: TurnResponseHandlerProps): JSX.Element | null {
   const stage = caseView.responseStage;
   const quick = stage.quickPrompts ?? [];
+  if (!stage.ciApprovalNote && quick.length === 0) {
+    return null;
+  }
 
   return (
-    <section className="handler-panel" aria-label="Serbest diyalog ve CI onay sahnesi">
-      <div className="handler-title">
-        <span>
-          <Icon name="terminal" /> Canlı Diyalog Sahnesi ({caseView.activeOwner.shortLabel})
-        </span>
-        <span className="meta-chip mono">{caseView.activeDomainLabel}</span>
+    <section className="ds-panel" aria-label="Serbest konuşma önerileri ve CI onay notu">
+      <div className="ds-panel-head">
+        <span>Serbest konuşma · hızlı başlangıç</span>
+        <span className="ds-panel-sub">{caseView.activeDomainLabel}</span>
       </div>
 
       {stage.ciApprovalNote ? (
-        <div className="check-row tone-warn">
-          <div className="option-card-head">
-            <span>
-              <Icon name="clock" /> ◷ Fork CI Onayı Bekliyor (Kod Hatası Değil)
-            </span>
+        <div className="ds-pub">
+          <div className="ds-pub-head">
+            <strong>◷ Fork CI onay notu</strong>
+            <span className="ds-pub-target">kod hatası değil · maintainer onayı</span>
             <button
               type="button"
-              className="btn-ghost"
+              className="ds-btn"
               onClick={() => onCopyText(stage.ciApprovalNote!, "CI onay notu")}
             >
-              <Icon name="copy" size={12} />
-              <span>Kopyala</span>
+              Kopyala
             </button>
           </div>
-          <pre className="uncut-pre-box">{stage.ciApprovalNote}</pre>
+          <pre className="ds-pre">{stage.ciApprovalNote}</pre>
         </div>
       ) : null}
 
       {quick.length > 0 ? (
-        <div className="quick-chip-row" role="group" aria-label="Hızlı yönlendirme önerileri">
-          {quick.map((q) => (
-            <button
-              key={q}
-              type="button"
-              className="quick-chip"
-              onClick={() => onPickQuickPrompt(q)}
-            >
-              ↵ {q}
-            </button>
-          ))}
+        <div className="ds-panel-body">
+          <div className="ds-quick" role="group" aria-label="Hızlı yönlendirme önerileri">
+            {quick.map((q) => (
+              <button
+                key={q}
+                type="button"
+                className="ds-btn"
+                onClick={() => onPickQuickPrompt(q)}
+              >
+                ↵ {q}
+              </button>
+            ))}
+          </div>
         </div>
       ) : null}
     </section>
   );
 }
 
-/**
- * Handler 2: GuidedDecisionStageHandler (`guided_decision`)
- */
 function GuidedDecisionStageHandler({
   caseView,
   selectedOptionId,
@@ -110,41 +104,42 @@ function GuidedDecisionStageHandler({
   const activeId = selectedOptionId ?? caseView.responseStage.selectedOptionId ?? options[0]?.id;
 
   return (
-    <section className="handler-panel" aria-label="Seçenekli operatör karar sahnesi">
-      <div className="handler-title">
-        <span>
-          <Icon name="shield" /> Seçenekli Yönlendirme Kararı
-        </span>
-        <span className="meta-chip mono">{options.length} seçenek</span>
+    <section className="ds-panel" aria-label="Seçenekli operatör karar sahnesi">
+      <div className="ds-panel-head">
+        <span>Seçenekler · {options.length}</span>
+        <span className="ds-panel-sub">birini seç ya da alta kendi kararını yaz</span>
       </div>
-      <div className="option-grid" role="radiogroup" aria-label="Yönlendirme seçenekleri">
-        {options.map((opt) => {
-          const checked = opt.id === activeId;
-          return (
-            <button
-              key={opt.id}
-              type="button"
-              role="radio"
-              aria-checked={checked}
-              className="option-card"
-              onClick={() => onSelectOption(opt.id)}
-            >
-              <div className="option-card-head">
-                <span>{opt.title}</span>
-                <span className="pill-stat tone-primary">{opt.badge}</span>
-              </div>
-              <div>{opt.effect}</div>
-            </button>
-          );
-        })}
+      <div className="ds-panel-body">
+        <div className="ds-option-list" role="radiogroup" aria-label="Karar seçenekleri">
+          {options.map((opt, idx) => {
+            const checked = opt.id === activeId;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                role="radio"
+                aria-checked={checked}
+                className="ds-option"
+                onClick={() => onSelectOption(opt.id)}
+              >
+                <div className="ds-option-head">
+                  <strong>
+                    {idx + 1} · {opt.title}
+                  </strong>
+                  <span className="ds-stamp" data-tone="run">
+                    {opt.badge}
+                  </span>
+                </div>
+                <span className="ds-option-desc">{opt.effect}</span>
+              </button>
+            );
+          })}
+        </div>
       </div>
     </section>
   );
 }
 
-/**
- * Handler 3: VerificationGateStageHandler (`verification_gate`)
- */
 function VerificationGateStageHandler({
   caseView,
   fixPromptDraft,
@@ -153,63 +148,62 @@ function VerificationGateStageHandler({
   const { gitFacts } = caseView;
 
   return (
-    <section className="handler-panel" aria-label="Aday doğrulama ve kapsam kapısı">
-      <div className="handler-title">
-        <span>
-          <Icon name="commit" /> Doğrulama & Kapsam Kapısı
-        </span>
-        <span className="meta-chip mono">
-          Aday: {(gitFacts.candidateSha ?? "henüz yok").slice(0, 8)}
+    <section className="ds-panel" aria-label="Doğrulama ve kapsam kapısı">
+      <div className="ds-panel-head">
+        <span>Doğrulama kapısı</span>
+        <span className="ds-panel-sub">
+          aday {(gitFacts.candidateSha ?? "yok").slice(0, 8)}
+          {gitFacts.currentFileCount !== null ? ` · ${gitFacts.currentFileCount} dosya` : ""}
         </span>
       </div>
 
       {gitFacts.scopeDriftDetected ? (
-        <div className="check-row tone-err">
-          <strong>
-            <Icon name="alert" /> ! Kapsam Kayması Tespit Edildi (Yayın Kilitli)
-          </strong>
-          <span>
-            Dalda {gitFacts.unrelatedUpstreamCommits} yabancı upstream commit algılandı; önce aktif
-            sahibe kapsam daraltma uygulanmalıdır.
+        <div className="ds-row">
+          <div className="ds-row-top">
+            <strong>■ Kapsam kayması tespit edildi (yayın kilitli)</strong>
+            <span className="ds-row-val" data-tone="err">
+              +{gitFacts.unrelatedUpstreamCommits} yabancı commit
+            </span>
+          </div>
+          <span className="ds-label">
+            Yayın öncesi aktif sahibe kapsam daraltma uygulanmalıdır.
           </span>
         </div>
       ) : null}
 
-      <div className="check-grid">
+      <div className="ds-rows">
         {gitFacts.checks.length === 0 ? (
-          <div className="check-row tone-neutral">
-            <span>
-              <Icon name="question" /> ? Henüz kaydedilmiş bağımsız doğrulama koşusu yok.
-            </span>
+          <div className="ds-row">
+            <span className="ds-label">Henüz kaydedilmiş bağımsız doğrulama koşusu yok.</span>
           </div>
         ) : (
           gitFacts.checks.map((chk) => {
             const passed = chk.exitCode === 0;
             return (
-              <div
-                key={chk.command}
-                className={`check-row ${passed ? "tone-ok" : "tone-err"}`}
-              >
-                <div className="option-card-head">
+              <div key={chk.command} className="ds-row">
+                <div className="ds-row-top">
                   <span className="mono">
-                    <Icon name={passed ? "check" : "alert"} /> {passed ? "✓" : "!"} {chk.command}
+                    {passed ? "✓ " : "■ "}
+                    {chk.command}
                   </span>
-                  <span className="mono">çıkış: {chk.exitCode ?? "?"}</span>
+                  <span className="ds-row-val" data-tone={passed ? "ok" : "err"}>
+                    {passed ? "yeşil" : `çıkış ${chk.exitCode ?? "?"}`}
+                  </span>
                 </div>
-                {chk.log ? <pre className="uncut-pre-box">{chk.log}</pre> : null}
+                {chk.log ? <pre className="ds-pre">{chk.log}</pre> : null}
               </div>
             );
           })
         )}
       </div>
 
-      <div>
-        <label htmlFor={`fix-draft-${caseView.identity.number}`} className="menu-item-title">
-          Aktif sahibe ({caseView.activeOwner.shortLabel}) gidecek düzeltme yönergesi
+      <div className="ds-panel-body">
+        <label htmlFor={`fix-draft-${caseView.identity.number}`} className="ds-label">
+          {caseView.activeOwner.shortLabel} oturumuna gidecek düzeltme görevi (düzenlenebilir)
         </label>
         <textarea
           id={`fix-draft-${caseView.identity.number}`}
-          className="free-chat-input"
+          className="ds-textarea"
           rows={3}
           value={fixPromptDraft}
           onInput={(e) => onChangeFixPromptDraft((e.target as HTMLTextAreaElement).value)}
@@ -219,9 +213,6 @@ function VerificationGateStageHandler({
   );
 }
 
-/**
- * Handler 4: DraftApprovalStageHandler (`draft_approval`)
- */
 function DraftApprovalStageHandler({
   caseView,
   selectedPubIds,
@@ -232,116 +223,118 @@ function DraftApprovalStageHandler({
   const ciNote = caseView.responseStage.ciApprovalNote;
 
   return (
-    <section className="handler-panel" aria-label="Onaylı GitHub yayın taslakları sahnesi">
-      <div className="handler-title">
-        <span>
-          <Icon name="pr" /> Operatör Onaylı GitHub Yayın Kapısı
-        </span>
-        <span className="meta-chip">Ajan doğrudan GitHub&apos;a yazmaz</span>
+    <section className="ds-panel" aria-label="Yayın taslağı onayı">
+      <div className="ds-panel-head">
+        <span>Yayın taslakları · {pubs.length}</span>
+        <span className="ds-panel-sub">ajan doğrudan GitHub&apos;a yazmaz</span>
       </div>
 
       {pubs.length === 0 ? (
-        <div className="check-row tone-primary">
-          <span>
-            <Icon name="shield" /> Bu aksiyon çekirdek güvenlik tarayıcısından geçerek operatör
-            onayıyla yürütülecek ({caseView.primaryAction?.detail ?? caseView.identity.caseKey}).
+        <div className="ds-panel-body">
+          <span className="ds-label">
+            Bu işlem güvenlik tarayıcısından geçerek senin onayınla yürütülecek (
+            {caseView.primaryAction?.detail ?? caseView.identity.caseKey}).
           </span>
         </div>
       ) : (
-        <div className="pub-list">
-          {pubs.map((pub) => {
-            const checked = selectedPubIds.has(pub.id);
-            return (
-              <div key={pub.id} className="pub-card">
-                <div className="pub-card-head">
-                  <label className="menu-item-title">
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      disabled={!pub.scrubClean}
-                      onChange={() => onTogglePublication(pub.id)}
-                    />
-                    <span>{pub.kind}</span>
-                    <span className="meta-chip mono">{pub.target}</span>
-                  </label>
-                  <span className={`pill-stat ${pub.scrubClean ? "tone-ok" : "tone-err"}`}>
-                    <Icon name={pub.scrubClean ? "check" : "alert"} size={12} />
-                    <span>
-                      {pub.scrubClean
-                        ? "✓ Gizli veri & AI imzası temiz"
-                        : `! Engellendi: ${pub.scrubIssues.join(", ")}`}
-                    </span>
-                  </span>
-                </div>
-                <div
-                  className="md-prose"
-                  dangerouslySetInnerHTML={{ __html: renderSafeMarkdown(pub.body) }}
-                />
+        pubs.map((pub) => {
+          const checked = selectedPubIds.has(pub.id);
+          return (
+            <div key={pub.id} className="ds-pub">
+              <div className="ds-pub-head">
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    disabled={!pub.scrubClean}
+                    onChange={() => onTogglePublication(pub.id)}
+                  />
+                  <span>{pub.kind}</span>
+                </label>
+                <span className="ds-pub-target">→ {pub.target}</span>
+                <span className="ds-pub-scrub" data-clean={String(pub.scrubClean)}>
+                  {pub.scrubClean
+                    ? "✓ yol/token/AI imzası temiz"
+                    : `■ engellendi: ${pub.scrubIssues.join(", ")}`}
+                </span>
               </div>
-            );
-          })}
-        </div>
+              <div
+                className="md-prose"
+                dangerouslySetInnerHTML={{ __html: renderSafeMarkdown(pub.body) }}
+              />
+            </div>
+          );
+        })
       )}
 
       {ciNote ? (
-        <div className="check-row tone-warn">
-          <div className="option-card-head">
-            <span>
-              <Icon name="clock" /> ◷ Maintainer Fork CI Onay Notu (Tam Metin)
-            </span>
+        <div className="ds-pub">
+          <div className="ds-pub-head">
+            <strong>◷ Fork CI onay notu</strong>
+            <span className="ds-pub-target">maintainer onayı</span>
             <button
               type="button"
-              className="btn-ghost"
+              className="ds-btn"
               onClick={() => onCopyText(ciNote, "CI onay notu")}
             >
-              <Icon name="copy" size={12} />
-              <span>Kopyala</span>
+              Kopyala
             </button>
           </div>
-          <pre className="uncut-pre-box">{ciNote}</pre>
+          <pre className="ds-pre">{ciNote}</pre>
         </div>
       ) : null}
     </section>
   );
 }
 
-/**
- * Handler 5: SessionRecoveryStageHandler (`session_recovery`)
- */
 function SessionRecoveryStageHandler({ caseView }: TurnResponseHandlerProps): JSX.Element {
   const rec = caseView.responseStage.recovery;
 
   return (
-    <section className="handler-panel" aria-label="Kayıpsız oturum kurtarma sahnesi">
-      <div className="handler-title">
-        <span>
-          <Icon name="shield" /> Kayıpsız Oturum Kurtarma
-        </span>
-        <span className="pill-stat tone-ok">
-          <Icon name="check" size={12} />
-          <span>0 mükerrer ajan mesajı</span>
-        </span>
+    <section className="ds-panel" aria-label="Kayıpsız oturum kurtarma">
+      <div className="ds-panel-head">
+        <span>Kayıpsız kurtarma</span>
+        <span className="ds-panel-sub">0 mükerrer ajan mesajı</span>
       </div>
 
-      <div className="spine-telemetry-row">
-        <span className="meta-chip mono">Kod: {rec?.faultCode ?? "RECOVERY"}</span>
+      <div className="ds-rows">
         {rec?.preservedHandoffId ? (
-          <span className="meta-chip mono">Handoff: {rec.preservedHandoffId}</span>
+          <div className="ds-row">
+            <div className="ds-row-top">
+              <span>✓ Korunan oturum</span>
+              <span className="ds-row-val" data-tone="ok">
+                {rec.preservedHandoffId}
+              </span>
+            </div>
+          </div>
         ) : null}
         {rec?.preservedCommitSha ? (
-          <span className="meta-chip mono">Korunan SHA: {rec.preservedCommitSha.slice(0, 8)}</span>
+          <div className="ds-row">
+            <div className="ds-row-top">
+              <span>✓ Korunan aday commit</span>
+              <span className="ds-row-val" data-tone="ok">
+                {rec.preservedCommitSha.slice(0, 8)}
+              </span>
+            </div>
+          </div>
         ) : null}
+        <div className="ds-row">
+          <div className="ds-row-top">
+            <span>▲ Altyapı teşhis kodu</span>
+            <span className="ds-row-val" data-tone="warn">
+              {rec?.faultCode ?? "RECOVERY"}
+            </span>
+          </div>
+        </div>
       </div>
 
-      {/* Craft #3: Uncut faultDetail without truncation */}
-      <pre className="uncut-pre-box">{rec?.faultDetail ?? "Oturum durumu doğrulanacak."}</pre>
+      <div className="ds-panel-body">
+        <pre className="ds-pre">{rec?.faultDetail ?? "Oturum durumu doğrulanacak."}</pre>
+      </div>
     </section>
   );
 }
 
-/**
- * Handler 6: LifecycleClosureStageHandler (`lifecycle_closure`)
- */
 function LifecycleClosureStageHandler({
   caseView,
   cleanDiskChecked,
@@ -350,41 +343,39 @@ function LifecycleClosureStageHandler({
   const targets = caseView.responseStage.closureTargets ?? [];
 
   return (
-    <section className="handler-panel" aria-label="Ortak kapanış ve temizlik sahnesi">
-      <div className="handler-title">
-        <span>
-          <Icon name="archive" /> Ortak Yaşam Döngüsü Kapanışı
-        </span>
-        <span className="meta-chip">{targets.length} oturum hedefi</span>
+    <section className="ds-panel" aria-label="Ortak kapanış ve temizlik">
+      <div className="ds-panel-head">
+        <span>Ortak akıbet · tek atomik kapanış</span>
+        <span className="ds-panel-sub">{targets.length} oturum hedefi</span>
       </div>
 
-      <div className="check-grid">
+      <div className="ds-rows">
         {targets.map((t) => (
-          <div
-            key={`${t.role}_${t.sessionRef ?? t.label}`}
-            className="check-row tone-neutral"
-          >
-            <div className="option-card-head">
+          <div key={`${t.role}_${t.sessionRef ?? t.label}`} className="ds-row">
+            <div className="ds-row-top">
               <span>
-                <Icon name={t.role === "paused_owner" ? "pause" : "check"} /> {t.label}
+                {t.role === "paused_owner" ? "⏸ " : "✓ "}
+                {t.label}
               </span>
-              <span className="mono">{formatBytesMb(t.estimatedBytes)}</span>
+              <span className="ds-row-val" data-tone="ok">
+                {formatBytesMb(t.estimatedBytes)}
+              </span>
             </div>
-            <span className="mono">
-              Rol: {t.role} {t.path ? `· ${t.path}` : ""}
-            </span>
+            {t.path ? <span className="ds-label mono">{t.path}</span> : null}
           </div>
         ))}
       </div>
 
-      <label className="menu-item-title">
-        <input
-          type="checkbox"
-          checked={cleanDiskChecked}
-          onChange={(e) => onToggleCleanDisk((e.target as HTMLInputElement).checked)}
-        />
-        <span>İzole worktree ve geçici disk kopyalarını da temizle</span>
-      </label>
+      <div className="ds-panel-body">
+        <label className="ds-menu-item-title">
+          <input
+            type="checkbox"
+            checked={cleanDiskChecked}
+            onChange={(e) => onToggleCleanDisk((e.target as HTMLInputElement).checked)}
+          />
+          <span>İzole worktree ve geçici disk kopyalarını da temizle</span>
+        </label>
+      </div>
     </section>
   );
 }

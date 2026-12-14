@@ -20,7 +20,7 @@ public partial class MainWindow : Window
     private readonly LayoutModeController _layoutController;
     private readonly TrayIconManager? _tray;
     private readonly MessageBroker _broker;
-    private string _activeTheme = "obsidian";
+    private string _activeTheme = "atlas";
     private bool _allowRealClose;
     private bool _webViewReady;
 
@@ -212,9 +212,31 @@ public partial class MainWindow : Window
 
     private void ApplyNativeShellTheme(string theme)
     {
-        _activeTheme = string.IsNullOrWhiteSpace(theme) ? "obsidian" : theme.Trim().ToLowerInvariant();
+        _activeTheme = string.IsNullOrWhiteSpace(theme) ? "atlas" : theme.Trim().ToLowerInvariant();
 
-        if (_activeTheme == "cyberpunk")
+        if (_activeTheme == "atlas")
+        {
+            OuterFrameBorder.BorderBrush = BrushOf(0xD3, 0xD1, 0xCA);
+            TitleBarBorder.Background = BrushOf(0xF2, 0xF1, 0xED);
+            TitleBarBorder.BorderBrush = BrushOf(0xD3, 0xD1, 0xCA);
+            TitleText.Foreground = BrushOf(0x14, 0x15, 0x16);
+            ModeBadgeBorder.Background = BrushOf(0xFB, 0xFA, 0xF7);
+            ModeBadgeBorder.BorderBrush = BrushOf(0xD3, 0xD1, 0xCA);
+            ModeBadgeText.Foreground = BrushOf(0x55, 0x58, 0x5E);
+            StyleTitleButtons(bg: BrushOf(0xFB, 0xFA, 0xF7), border: BrushOf(0xD3, 0xD1, 0xCA), fg: BrushOf(0x14, 0x15, 0x16));
+        }
+        else if (_activeTheme == "atlas-gece")
+        {
+            OuterFrameBorder.BorderBrush = BrushOf(0x34, 0x36, 0x3A);
+            TitleBarBorder.Background = BrushOf(0x15, 0x16, 0x17);
+            TitleBarBorder.BorderBrush = BrushOf(0x34, 0x36, 0x3A);
+            TitleText.Foreground = BrushOf(0xEC, 0xEA, 0xE4);
+            ModeBadgeBorder.Background = BrushOf(0x1C, 0x1D, 0x1F);
+            ModeBadgeBorder.BorderBrush = BrushOf(0x34, 0x36, 0x3A);
+            ModeBadgeText.Foreground = BrushOf(0xA3, 0xA6, 0xAC);
+            StyleTitleButtons(bg: BrushOf(0x1C, 0x1D, 0x1F), border: BrushOf(0x34, 0x36, 0x3A), fg: BrushOf(0xEC, 0xEA, 0xE4));
+        }
+        else if (_activeTheme == "cyberpunk" || _activeTheme == "klasik-cyberpunk")
         {
             OuterFrameBorder.BorderBrush = BrushOf(0x00, 0xF0, 0xFF);
             TitleBarBorder.Background = BrushOf(0x05, 0x05, 0x0C);
@@ -225,7 +247,7 @@ public partial class MainWindow : Window
             ModeBadgeText.Foreground = BrushOf(0xFF, 0x94, 0xC2);
             StyleTitleButtons(bg: BrushOf(0x0E, 0x11, 0x24), border: BrushOf(0x00, 0x95, 0xB3), fg: BrushOf(0xE8, 0xF8, 0xFF));
         }
-        else if (_activeTheme == "light")
+        else if (_activeTheme == "light" || _activeTheme == "klasik-polar")
         {
             OuterFrameBorder.BorderBrush = BrushOf(0x94, 0xA3, 0xB8);
             TitleBarBorder.Background = BrushOf(0xE4, 0xEA, 0xF3);
@@ -267,12 +289,22 @@ public partial class MainWindow : Window
 
     private void UpdateTopmostVisual()
     {
-        if (_activeTheme == "cyberpunk")
+        if (_activeTheme == "atlas")
+        {
+            TopmostButton.Background = Topmost ? BrushOf(0xF8, 0xE4, 0xD8) : BrushOf(0xFB, 0xFA, 0xF7);
+            TopmostButton.BorderBrush = Topmost ? BrushOf(0xC2, 0x41, 0x0C) : BrushOf(0xD3, 0xD1, 0xCA);
+        }
+        else if (_activeTheme == "atlas-gece")
+        {
+            TopmostButton.Background = Topmost ? BrushOf(0x3A, 0x24, 0x18) : BrushOf(0x1C, 0x1D, 0x1F);
+            TopmostButton.BorderBrush = Topmost ? BrushOf(0xF0, 0x77, 0x3D) : BrushOf(0x34, 0x36, 0x3A);
+        }
+        else if (_activeTheme == "cyberpunk" || _activeTheme == "klasik-cyberpunk")
         {
             TopmostButton.Background = Topmost ? BrushOf(0x08, 0x27, 0x34) : BrushOf(0x0E, 0x11, 0x24);
             TopmostButton.BorderBrush = Topmost ? BrushOf(0x00, 0xF0, 0xFF) : BrushOf(0x19, 0x29, 0x45);
         }
-        else if (_activeTheme == "light")
+        else if (_activeTheme == "light" || _activeTheme == "klasik-polar")
         {
             TopmostButton.Background = Topmost ? BrushOf(0xE0, 0xEA, 0xFF) : BrushOf(0xFF, 0xFF, 0xFF);
             TopmostButton.BorderBrush = Topmost ? BrushOf(0x1D, 0x4E, 0xD8) : BrushOf(0x94, 0xA3, 0xB8);
@@ -416,6 +448,9 @@ public partial class MainWindow : Window
                 ready: cards.length > 0 && Boolean(cta),
                 cardCount: cards.length,
                 layout: app?.getAttribute('data-layout') || null,
+                initialTheme: app?.getAttribute('data-theme') || null,
+                verdictStamp: document.querySelector('.ds-verdict-stamp')?.textContent?.trim() || '',
+                signatureText: document.querySelector('.ds-signature')?.textContent?.trim() || '',
                 ownerText: owner?.textContent?.trim() || '',
                 ctaVerb: document.querySelector('.cta-verb')?.textContent?.trim() || '',
                 ctaDetail: document.querySelector('.cta-detail')?.textContent?.trim() || '',

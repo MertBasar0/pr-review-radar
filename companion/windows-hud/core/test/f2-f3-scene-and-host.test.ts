@@ -92,6 +92,9 @@ test("F3 live WPF + WebView2 (https://hud.local/) + MessageBroker + Node Sidecar
       ready: boolean;
       cardCount: number;
       layout: string;
+      initialTheme: string;
+      verdictStamp: string;
+      signatureText: string;
       ownerText: string;
       ctaVerb: string;
       ctaDetail: string;
@@ -112,6 +115,9 @@ test("F3 live WPF + WebView2 (https://hud.local/) + MessageBroker + Node Sidecar
   assert.equal(report.initialCompact.ready, true);
   assert.equal(report.initialCompact.cardCount, 6);
   assert.equal(report.initialCompact.layout, "compact");
+  assert.equal(report.initialCompact.initialTheme, "atlas", "Default theme on fresh startup must be Claude Design Atlas");
+  assert.ok(report.initialCompact.verdictStamp.length > 0, "Atlas v3 1-second verdict stamp must render in pinned hero");
+  assert.ok(report.initialCompact.signatureText.length > 0, "Atlas v3 shape-coded role signature must render in pinned hero");
   assert.equal(report.initialCompact.stripHasConsultButton, false, "Craft #2: Telemetry strip must have no consult button");
   assert.equal(report.initialCompact.inlineOnclickCount, 0, "Craft #9: Zero inline onclick attributes");
   assert.equal(report.initialCompact.inlineStyleCount, 0, "Craft #9: Zero inline style attributes");

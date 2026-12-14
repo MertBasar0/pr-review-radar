@@ -60,7 +60,7 @@ export function FocusDialog({
           <span id={titleId}>{title}</span>
           <button
             type="button"
-            className="btn-ghost"
+            className="ds-btn"
             aria-label={`${title} penceresini kapat`}
             onClick={onClose}
           >

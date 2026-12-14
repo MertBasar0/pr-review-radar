@@ -628,4 +628,138 @@ test("F1 Invariant 6 (ExternalReviewDomain): third-party reviewed PRs block bran
   assert.equal(afterDraftView.responseStage.mode, "draft_approval");
   assert.equal(afterDraftView.responseStage.publications?.length, 1);
   assert.equal(afterDraftView.responseStage.publications?.[0]?.kind, "pr_comment");
+  assert.equal(afterDraftView.verdict.stamp, "ONAY BEKLİYOR");
+});
+
+test("Atlas v3 CaseVerdict deterministic 1-second diagnosis priority order", () => {
+  const arbitrator = new ActionArbitrator();
+
+  // 1. Merge conflict outranks CI failure & recovery on viewer-owned PR
+  const conflictCase = new WorkCase({
+    repo: "openclaw/openclaw",
+    number: 210001,
+    originKind: "pull_request",
+    title: "fix: conflict priority",
+    ownership: { activeOwner: makeLocalOwner() },
+    gitFacts: {
+      worktreePathMismatch: true,
+      checks: [{ command: "pnpm vitest", exitCode: 1 }],
+    },
+    prFacts: {
+      binding: {
+        number: 210001,
+        url: "https://github.com/openclaw/openclaw/pull/210001",
+        branch: "fix/conflict",
+        base: "main",
+        fork: "MertBasar0/openclaw",
+        author: "MertBasar0",
+      },
+      state: "open",
+      mergeState: "DIRTY",
+      ciState: "failing",
+      failingCheckNames: ["linux-unit", "oxlint"],
+    },
+  });
+  const conflictView = arbitrator.projectView(conflictCase);
+  assert.equal(conflictView.verdict.stamp, "ÇAKIŞMA");
+  assert.equal(conflictView.verdict.tone, "err");
+
+  // 2. Failing CI checks show exact failure count + tone="err"
+  const ciFailCase = new WorkCase({
+    repo: "openclaw/openclaw",
+    number: 210002,
+    originKind: "pull_request",
+    title: "fix: ci failure priority",
+    ownership: { activeOwner: makeLocalOwner() },
+    prFacts: {
+      binding: {
+        number: 210002,
+        url: "https://github.com/openclaw/openclaw/pull/210002",
+        branch: "fix/ci",
+        base: "main",
+        fork: "MertBasar0/openclaw",
+        author: "MertBasar0",
+      },
+      state: "open",
+      mergeState: "CLEAN",
+      ciState: "failing",
+      failingCheckNames: ["linux-unit", "oxlint"],
+    },
+  });
+  const ciFailView = arbitrator.projectView(ciFailCase);
+  assert.equal(ciFailView.verdict.stamp, "2 CI HATA");
+  assert.equal(ciFailView.verdict.tone, "err");
+
+  // 3. Fork CI action_required -> CI ONAYI (warn, not code error)
+  const ciApprovalCase = new WorkCase({
+    repo: "openclaw/openclaw",
+    number: 202096,
+    originKind: "pull_request",
+    title: "fix: fork ci approval",
+    ownership: { activeOwner: makeLocalOwner() },
+    prFacts: {
+      binding: {
+        number: 202096,
+        url: "https://github.com/openclaw/openclaw/pull/202096",
+        branch: "fix/fork-ci",
+        base: "main",
+        fork: "MertBasar0/openclaw",
+        author: "MertBasar0",
+      },
+      state: "open",
+      ciState: "action_required",
+      actionRequiredWorkflowCount: 3,
+    },
+  });
+  const ciApprovalView = arbitrator.projectView(ciApprovalCase);
+  assert.equal(ciApprovalView.verdict.stamp, "CI ONAYI");
+  assert.equal(ciApprovalView.verdict.tone, "warn");
+
+  // 4. Reviewed 3rd-party PR with dirty author branch stays İNCELEME (rev), never mistaken for viewer's own broken PR
+  const thirdPartyDirty = new WorkCase({
+    repo: "openclaw/openclaw",
+    number: 210099,
+    originKind: "pull_request",
+    caseRole: "reviewed_pr",
+    prAuthor: "otherdev",
+    title: "feat: third party work",
+    prFacts: {
+      binding: {
+        number: 210099,
+        url: "https://github.com/openclaw/openclaw/pull/210099",
+        branch: "feat/other",
+        base: "main",
+        fork: "otherdev/openclaw",
+        author: "otherdev",
+      },
+      state: "open",
+      mergeState: "DIRTY",
+    },
+  });
+  const thirdPartyView = arbitrator.projectView(thirdPartyDirty);
+  assert.equal(thirdPartyView.verdict.stamp, "İNCELEME");
+  assert.equal(thirdPartyView.verdict.tone, "rev");
+
+  // 5. Merged PR -> TEMİZ (ok)
+  const mergedCase = new WorkCase({
+    repo: "openclaw/openclaw",
+    number: 210004,
+    originKind: "pull_request",
+    title: "fix: merged pr",
+    ownership: { activeOwner: makeLocalOwner() },
+    prFacts: {
+      binding: {
+        number: 210004,
+        url: "https://github.com/openclaw/openclaw/pull/210004",
+        branch: "fix/merged",
+        base: "main",
+        fork: "MertBasar0/openclaw",
+        author: "MertBasar0",
+      },
+      state: "merged",
+    },
+  });
+  const mergedView = arbitrator.projectView(mergedCase);
+  assert.equal(mergedView.verdict.stamp, "TEMİZ");
+  assert.equal(mergedView.verdict.tone, "ok");
 });

@@ -398,8 +398,17 @@ export interface SurfaceDiscoverySnapshot {
   analysisError: string | null;
 }
 
+export type CaseVerdictTone = "err" | "warn" | "ok" | "rev" | "run" | "sig";
+
+export interface CaseVerdictView {
+  stamp: string;
+  tone: CaseVerdictTone;
+  sentence: string;
+}
+
 export interface WorkCaseView {
   identity: WorkIdentity;
+  verdict: CaseVerdictView;
   urgency: "your_turn" | "waiting" | "archived";
   activeDomain: DomainId;
   activeDomainLabel: string;

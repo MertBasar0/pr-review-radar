@@ -58,51 +58,67 @@ function formatBytesMb(bytes: number): string {
   return `${Math.round(bytes / 1_000_000)} MB`;
 }
 
-function ciToneClass(summary: string): string {
-  if (summary.startsWith("!")) return "tone-err";
-  if (summary.startsWith("◷")) return "tone-warn";
-  if (summary.startsWith("✓")) return "tone-ok";
-  return "tone-neutral";
-}
-
-function describeCaseRole(role: CaseRole, author?: string | null): { label: string; tone: string; isReviewer: boolean } {
+/**
+ * Shape-coded role signature ("Atlas" §4.2):
+ * Solid = my direct responsibility (`■`), Framed = shared (`▣`), Hollow = external/unopened (`○` / `◇`).
+ */
+function describeCaseRole(
+  role: CaseRole,
+  author?: string | null,
+  hasBoundPr?: boolean,
+): { glyph: string; railLabel: string; heroSignature: string; isReviewer: boolean } {
+  const cleanAuthor = author ? author.replace(/-bot$/i, "") : null;
   switch (role) {
     case "reviewed_pr":
       return {
-        label: author ? `İnceleyici · @${author}` : "İncelediğim PR",
-        tone: "tone-reviewer",
+        glyph: "○",
+        railLabel: cleanAuthor ? `İncelediğim · @${cleanAuthor}` : "İncelediğim PR",
+        heroSignature: cleanAuthor ? `İncelediğim PR · @${cleanAuthor}` : "İncelediğim PR",
         isReviewer: true,
       };
     case "coauthored_pr":
       return {
-        label: author ? `Ortak · @${author.replace(/-bot$/i, "")}` : "Ortak PR",
-        tone: "tone-primary",
+        glyph: "▣",
+        railLabel: cleanAuthor ? `Ortak · @${cleanAuthor}` : "Ortak PR",
+        heroSignature: cleanAuthor ? `Ortak PR · @${cleanAuthor}` : "Ortak PR",
         isReviewer: false,
       };
     case "authored_pr":
       return {
-        label: "Benim PR'ım",
-        tone: "tone-ok",
+        glyph: "■",
+        railLabel: "Benim PR'ım",
+        heroSignature: "Benim PR'ım",
         isReviewer: false,
       };
     case "issue_work":
     default:
       return {
-        label: "Issue",
-        tone: "tone-neutral",
+        glyph: "◇",
+        railLabel: hasBoundPr ? "Issue → PR" : "Issue",
+        heroSignature: hasBoundPr ? "Issue · PR bağlı" : "Issue · PR yok",
         isReviewer: false,
       };
   }
 }
 
+const VALID_THEMES: ReadonlySet<HostThemeId> = new Set<HostThemeId>([
+  "atlas",
+  "atlas-gece",
+  "obsidian",
+  "cyberpunk",
+  "light",
+]);
+
 function readStoredTheme(): HostThemeId {
   try {
-    const saved = globalThis.localStorage?.getItem("odak_theme");
-    if (saved === "cyberpunk" || saved === "obsidian" || saved === "light") return saved;
+    const saved = globalThis.localStorage?.getItem("odak_theme_v3");
+    if (saved && VALID_THEMES.has(saved as HostThemeId)) {
+      return saved as HostThemeId;
+    }
   } catch {
     // Ignore storage restriction.
   }
-  return "obsidian";
+  return "atlas";
 }
 
 function formatSweepClock(iso: string | null): string | null {
@@ -113,7 +129,6 @@ function formatSweepClock(iso: string | null): string | null {
     return new Date(ms).toLocaleTimeString("tr-TR", {
       hour: "2-digit",
       minute: "2-digit",
-      second: "2-digit",
     });
   } catch {
     return null;
@@ -137,11 +152,9 @@ export function App(): JSX.Element {
   const [sweepInProgress, setSweepInProgress] = useState(false);
   const [lastSweepAt, setLastSweepAt] = useState<string | null>(null);
 
-  // Instant search & role filtering (#202096, #198572, Reviewed PRs, etc.)
   const [searchQuery, setSearchQuery] = useState("");
   const [roleFilter, setRoleFilter] = useState<RoleFilter>("all");
 
-  // Zero-flicker delayed busy state: fast (<180ms) local sidecar calls never flash disabled!
   const [inFlight, setInFlight] = useState(false);
   const [visualBusy, setVisualBusy] = useState(false);
   const busyTimerRef = useRef<number | null>(null);
@@ -149,7 +162,6 @@ export function App(): JSX.Element {
   const [toast, setToast] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
-  // Menus, drawers, and native <dialog> modals
   const [actionsMenuOpen, setActionsMenuOpen] = useState(false);
   const actionsMenuRef = useRef<HTMLDivElement | null>(null);
   const [consultOpen, setConsultOpen] = useState(false);
@@ -157,13 +169,11 @@ export function App(): JSX.Element {
   const [pausedModalOpen, setPausedModalOpen] = useState(false);
   const [closureModalOpen, setClosureModalOpen] = useState(false);
 
-  // Target Assistant Picker state (prevents fake/silent turns on external worktrees & launches surface issues!)
   const [agentPicker, setAgentPicker] = useState<AgentPickerState | null>(null);
   const [chosenAgentId, setChosenAgentId] = useState<string>("win-codex");
   const [pickerPromptText, setPickerPromptText] = useState<string>("");
   const [pickerPostClaim, setPickerPostClaim] = useState<boolean>(false);
 
-  // Per-case interactive stage state
   const [selectedOptionByCase, setSelectedOptionByCase] = useState<Record<string, string>>({});
   const [selectedPubsByCase, setSelectedPubsByCase] = useState<Record<string, string[]>>({});
   const [fixDraftByCase, setFixDraftByCase] = useState<Record<string, string>>({});
@@ -195,7 +205,7 @@ export function App(): JSX.Element {
 
   useEffect(() => {
     try {
-      globalThis.localStorage?.setItem("odak_theme", theme);
+      globalThis.localStorage?.setItem("odak_theme_v3", theme);
     } catch {
       // Ignore storage restriction.
     }
@@ -320,7 +330,6 @@ export function App(): JSX.Element {
     return unsub;
   }, [bridge]);
 
-  // Role counts across loaded cases
   const roleCounts = useMemo(() => {
     let mine = 0;
     let coauthored = 0;
@@ -335,7 +344,6 @@ export function App(): JSX.Element {
     return { all: cases.length, mine, coauthored, reviewed, issue };
   }, [cases]);
 
-  // Filtered cases by search query (#202096, title, @author, PR number) and Role Tab
   const filteredCases = useMemo(() => {
     const q = searchQuery.trim().toLowerCase().replace(/^#/, "");
     return cases.filter((c) => {
@@ -350,7 +358,8 @@ export function App(): JSX.Element {
       const titleMatch = c.identity.title.toLowerCase().includes(q);
       const authorMatch = (c.identity.prAuthor ?? "").toLowerCase().includes(q.replace(/^@/, ""));
       const ownerMatch = c.activeOwner.shortLabel.toLowerCase().includes(q);
-      return numMatch || prMatch || titleMatch || authorMatch || ownerMatch;
+      const stampMatch = (c.verdict?.stamp ?? "").toLowerCase().includes(q);
+      return numMatch || prMatch || titleMatch || authorMatch || ownerMatch || stampMatch;
     });
   }, [cases, roleFilter, searchQuery]);
 
@@ -365,7 +374,6 @@ export function App(): JSX.Element {
   const discoveryTotalCount =
     (discovery?.candidates.length ?? 0) + (discovery?.brief?.openIssues.length ?? 0);
 
-  // Quiet background poll ONLY while a local agent worker or surface analysis is actively running (zero button flicker!)
   useEffect(() => {
     if (!bridge.isNativeHost) return;
     const hasBackgroundWork = waitingCount > 0 || Boolean(discovery?.analysisRunning);
@@ -376,7 +384,6 @@ export function App(): JSX.Element {
     return () => window.clearInterval(timer);
   }, [bridge, waitingCount, discovery?.analysisRunning, includeArchived]);
 
-  // Periodic background GitHub sweep every 4 minutes so open PR/CI/merge states stay live automatically
   useEffect(() => {
     if (!bridge.isNativeHost) return;
     const timer = window.setInterval(() => {
@@ -402,7 +409,6 @@ export function App(): JSX.Element {
 
   const dispatchIntent = (partial: Omit<IntentMessage, "intentId" | "caseKey">) => {
     if (!activeCase || inFlight) return;
-    // Intercept unbound / external-worktree agent turns in live mode so we never record a silent fake turn!
     const needsAgentChoice =
       bridge.isNativeHost &&
       agentTargets.length > 0 &&
@@ -550,67 +556,77 @@ export function App(): JSX.Element {
   };
 
   const activeRoleMeta = activeCase
-    ? describeCaseRole(activeCase.identity.caseRole, activeCase.identity.prAuthor)
+    ? describeCaseRole(
+        activeCase.identity.caseRole,
+        activeCase.identity.prAuthor,
+        Boolean(activeCase.prFacts.binding),
+      )
     : null;
+
+  const activeDisplayNumber = activeCase
+    ? (activeCase.prFacts.binding?.number ?? activeCase.identity.number)
+    : 0;
+
+  const activeExternalUrl = activeCase
+    ? (activeCase.prFacts.binding?.url ??
+      activeCase.identity.url ??
+      `https://github.com/${activeCase.identity.repo}/${
+        activeCase.identity.originKind === "pull_request" || activeCase.prFacts.binding
+          ? "pull"
+          : "issues"
+      }/${activeDisplayNumber}`)
+    : "#";
+
+  const sweepClock = formatSweepClock(lastSweepAt);
 
   return (
     <div
-      className="odak-app"
+      className="ds-app odak-app"
       data-theme={theme}
       data-palette={palette}
       data-layout={layoutMode}
-      data-consult-open={consultOpen && layoutMode === "wide" ? "true" : "false"}
+      data-consult-open={consultOpen && !discoveryOpen && layoutMode === "wide" ? "true" : "false"}
     >
-      {/* LAYER 1: Telemetry & View Strip (Craft #2: Consult counter is strictly read-only!) */}
-      <header className="telemetry-strip" aria-label="Odak Sahnesi durum ve görünüm şeridi">
-        <div className="telemetry-counts">
-          <span className="pill-stat tone-primary">
-            <Icon name="dot" size={11} />
-            <span>{yourTurnCount} Sıra Sende</span>
+      {/* LAYER 1: Plain-Text Instrument Topbar (Zero Pill Soup, Read-Only Consult Counter) */}
+      <header className="ds-topbar telemetry-strip" aria-label="Odak Sahnesi durum ve görünüm şeridi">
+        <div className="ds-topbar-left">
+          <span className="ds-wordmark">Odak Sahnesi</span>
+          <span className="ds-topbar-counts">
+            <strong>{yourTurnCount}</strong> sıra sende
+            <span className="ds-hide-compact">
+              {waitingCount > 0 ? (
+                <>
+                  {" · "}
+                  <strong>{waitingCount}</strong> bekliyor
+                </>
+              ) : null}
+              {roleCounts.reviewed > 0 ? (
+                <>
+                  {" · "}
+                  <strong>{roleCounts.reviewed}</strong> incelediğim
+                </>
+              ) : null}
+              {" · "}
+              <strong>{totalPausedCount}</strong> askıda
+            </span>
           </span>
-          {waitingCount > 0 ? (
-            <span className="pill-stat tone-warn">
-              <Icon name="clock" size={12} />
-              <span>{waitingCount} Beklemede</span>
-            </span>
-          ) : null}
-          {roleCounts.reviewed > 0 ? (
-            <span className="pill-stat tone-reviewer">
-              <Icon name="eye" size={12} />
-              <span>{roleCounts.reviewed} İncelediğim</span>
-            </span>
-          ) : null}
-          <span className="pill-stat tone-neutral">
-            <Icon name="pause" size={12} />
-            <span>{totalPausedCount} Askıda</span>
-          </span>
-          {activeCase && activeCase.telemetry.consultationTurnCount > 0 ? (
-            <span
-              className="pill-stat tone-ok"
-              title="Kayıtlı yan danışma turu (danışma İşlemler ▾ menüsünden açılır)"
-            >
-              <Icon name="consult" size={12} />
-              <span>Danışma: {activeCase.telemetry.consultationTurnCount} tur</span>
-            </span>
-          ) : null}
         </div>
 
-        <div className="telemetry-controls">
+        <div className="ds-topbar-tools">
           <button
             type="button"
-            className="btn-ghost btn-discovery-toggle"
+            className="ds-link"
             aria-pressed={discoveryOpen}
             onClick={() => setDiscoveryOpen((v) => !v)}
           >
-            <Icon name="compass" size={13} />
             <span>
-              Yüzey Keşfi{discoveryTotalCount > 0 ? ` (${discoveryTotalCount})` : ""}
+              Yüzey Keşfi{discoveryTotalCount > 0 ? ` ${discoveryTotalCount}` : ""}
             </span>
           </button>
 
           <button
             type="button"
-            className="btn-ghost"
+            className="ds-link ds-hide-compact"
             aria-pressed={includeArchived}
             onClick={() => {
               const next = !includeArchived;
@@ -618,7 +634,6 @@ export function App(): JSX.Element {
               bridge.send({ type: "cases.refresh", includeArchived: next, liveSweep: false });
             }}
           >
-            <Icon name="archive" size={12} />
             <span>Arşiv</span>
           </button>
 
@@ -628,13 +643,15 @@ export function App(): JSX.Element {
           <select
             id="theme-select"
             aria-label="Görünüm teması"
-            className="ctrl-select"
+            className="ds-select"
             value={theme}
             onChange={(e) => setTheme((e.target as HTMLSelectElement).value as HostThemeId)}
           >
-            <option value="obsidian">Tema: Obsidian Kokpit</option>
-            <option value="cyberpunk">Tema: Cyberpunk // Neon</option>
-            <option value="light">Tema: Polar Aydınlık</option>
+            <option value="atlas">Atlas (Varsayılan)</option>
+            <option value="atlas-gece">Atlas Grafit</option>
+            <option value="obsidian">Klasik: Obsidian</option>
+            <option value="cyberpunk">Klasik: Cyberpunk</option>
+            <option value="light">Klasik: Polar</option>
           </select>
 
           <label htmlFor="palette-select" className="sr-only">
@@ -643,7 +660,7 @@ export function App(): JSX.Element {
           <select
             id="palette-select"
             aria-label="Erişilebilirlik durum paleti"
-            className="ctrl-select"
+            className="ds-select ds-hide-compact"
             value={palette}
             onChange={(e) => setPalette((e.target as HTMLSelectElement).value as PaletteMode)}
           >
@@ -654,7 +671,7 @@ export function App(): JSX.Element {
 
           <button
             type="button"
-            className="btn-ghost"
+            className="ds-link"
             aria-label={
               layoutMode === "compact"
                 ? "Geniş stüdyo yerleşimine (1160 DIP) geç"
@@ -662,20 +679,19 @@ export function App(): JSX.Element {
             }
             onClick={() => bridge.send({ type: "window.setLayoutMode", mode: "toggle" })}
           >
-            <Icon name="columns" size={13} />
-            <span>{layoutMode === "compact" ? "Geniş Stüdyo" : "Kompakt 440"}</span>
+            <span>{layoutMode === "compact" ? "Geniş 1160" : "Kompakt 440"}</span>
           </button>
 
           <button
             type="button"
-            className="btn-ghost btn-live-refresh"
+            className="ds-link mono"
             aria-label="Vakaları GitHub ve yerelden yenile"
             disabled={sweepInProgress}
             title={
               sweepInProgress
                 ? "GitHub PR/CI durumları ve yerel oturumlar taranıyor…"
-                : formatSweepClock(lastSweepAt)
-                  ? `Son GitHub taraması: ${formatSweepClock(lastSweepAt)} — Şimdi yenilemek için tıklayın`
+                : sweepClock
+                  ? `Son GitHub taraması: ${sweepClock} — Şimdi yenilemek için tıkla`
                   : "GitHub PR/CI durumlarını ve yerel oturumları şimdi yenile"
             }
             onClick={() => {
@@ -685,148 +701,148 @@ export function App(): JSX.Element {
             }}
           >
             <span className={sweepInProgress ? "spin-icon" : undefined}>
-              <Icon name="refresh" size={13} />
+              <Icon name="refresh" size={12} />
             </span>
-            <span>
-              {sweepInProgress
-                ? "Taranıyor…"
-                : formatSweepClock(lastSweepAt)
-                  ? `Yenile · ${formatSweepClock(lastSweepAt)}`
-                  : "Yenile"}
+            <span className="ds-hide-compact">
+              {sweepInProgress ? "Taranıyor…" : sweepClock ? `Yenile · ${sweepClock}` : "Yenile"}
             </span>
           </button>
         </div>
       </header>
 
-      <div className="workspace-body">
-        {/* LAYER 2: Case Pulse Rail + Instant Search (#202096) + Role Filters */}
-        <nav className="case-rail" aria-label="Vaka akışı ve filtreleme">
-          <div className="rail-toolbar">
-            <div className="search-box-wrap">
-              <span className="search-icon-slot">
-                <Icon name="search" size={13} />
-              </span>
+      <div className="ds-body">
+        {/* LAYER 2: Hairline Diagnostic Case Rail (Shape Glyph + #Number + Single Stamp) */}
+        <nav className="ds-rail" aria-label="Vaka şeridi ve filtreleme">
+          <div className="ds-rail-tools">
+            <div className="ds-search-wrap">
               <label htmlFor="case-search-input" className="sr-only">
-                PR veya Issue numarası, başlık ya da yazar ara
+                PR veya Issue numarası, başlık, durum damgası ya da yazar ara
               </label>
               <input
                 id="case-search-input"
                 type="search"
-                className="rail-search-input"
-                placeholder="#202096, #198572, başlık veya @yazar ara…"
+                className="ds-search"
+                placeholder="#numara, başlık, durum veya @yazar…"
                 value={searchQuery}
                 onInput={(e) => setSearchQuery((e.target as HTMLInputElement).value)}
               />
               {searchQuery ? (
                 <button
                   type="button"
-                  className="rail-search-clear"
+                  className="ds-search-clear"
                   aria-label="Aramayı temizle"
                   onClick={() => setSearchQuery("")}
                 >
-                  <Icon name="close" size={12} />
+                  ×
                 </button>
               ) : null}
             </div>
 
-            <div className="role-filter-row" role="group" aria-label="Vaka sahiplik rolü filtresi">
+            <div className="ds-roles" role="group" aria-label="Vaka rolü filtresi">
               <button
                 type="button"
-                className="filter-tab"
+                className="ds-role-tab"
                 aria-pressed={roleFilter === "all"}
                 onClick={() => setRoleFilter("all")}
               >
-                Tümü ({roleCounts.all})
+                Tümü {roleCounts.all}
               </button>
               <button
                 type="button"
-                className="filter-tab"
+                className="ds-role-tab"
                 aria-pressed={roleFilter === "mine"}
                 onClick={() => setRoleFilter("mine")}
               >
-                Benim ({roleCounts.mine})
+                Benim {roleCounts.mine}
               </button>
               <button
                 type="button"
-                className="filter-tab"
+                className="ds-role-tab"
                 aria-pressed={roleFilter === "coauthored"}
                 onClick={() => setRoleFilter("coauthored")}
               >
-                Ortak ({roleCounts.coauthored})
+                Ortak {roleCounts.coauthored}
               </button>
               <button
                 type="button"
-                className="filter-tab"
+                className="ds-role-tab"
                 aria-pressed={roleFilter === "reviewed"}
                 onClick={() => setRoleFilter("reviewed")}
               >
-                İncelediğim ({roleCounts.reviewed})
+                İncelediğim {roleCounts.reviewed}
               </button>
               <button
                 type="button"
-                className="filter-tab"
+                className="ds-role-tab"
                 aria-pressed={roleFilter === "issue"}
                 onClick={() => setRoleFilter("issue")}
               >
-                Issue ({roleCounts.issue})
+                Issue {roleCounts.issue}
               </button>
             </div>
           </div>
 
           <div
-            className="case-rail-cards"
+            className="ds-rail-list"
             onWheel={(e) => {
               if (layoutMode === "compact" && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
                 (e.currentTarget as HTMLDivElement).scrollLeft += e.deltaY;
               }
             }}
           >
-            {filteredCases.map((c) => {
-              const isSelected = activeCase?.identity.caseKey === c.identity.caseKey;
-              const kindTag = c.prFacts.binding
-                ? `PR #${c.prFacts.binding.number}`
-                : c.identity.originKind === "pull_request"
-                  ? `PR #${c.identity.number}`
-                  : `Issue #${c.identity.number}`;
-              const roleMeta = describeCaseRole(c.identity.caseRole, c.identity.prAuthor);
-              return (
-                <button
-                  key={c.identity.caseKey}
-                  type="button"
-                  className="case-card"
-                  aria-current={isSelected ? "true" : undefined}
-                  onClick={() => {
-                    setSelectedKey(c.identity.caseKey);
-                    setDiscoveryOpen(false);
-                    setActionsMenuOpen(false);
-                    bridge.send({ type: "cases.select", caseKey: c.identity.caseKey });
-                  }}
-                >
-                  <div className="case-card-top">
-                    <span className="mono">{kindTag}</span>
-                    <span className={`role-micro-tag ${roleMeta.tone}`}>
-                      {roleMeta.isReviewer ? <Icon name="eye" size={10} /> : null}
-                      <span>{roleMeta.label}</span>
+            {filteredCases.length === 0 ? (
+              <div className="ds-rail-empty">Filtreyle eşleşen vaka yok.</div>
+            ) : (
+              filteredCases.map((c) => {
+                const isSelected = activeCase?.identity.caseKey === c.identity.caseKey;
+                const displayNum = c.prFacts.binding?.number ?? c.identity.number;
+                const roleMeta = describeCaseRole(
+                  c.identity.caseRole,
+                  c.identity.prAuthor,
+                  Boolean(c.prFacts.binding),
+                );
+                const verdict = c.verdict ?? {
+                  stamp: "AKTİF",
+                  tone: "run" as const,
+                  sentence: c.activeDomainLabel,
+                };
+                return (
+                  <button
+                    key={c.identity.caseKey}
+                    type="button"
+                    className="ds-case case-card"
+                    aria-current={isSelected ? "true" : undefined}
+                    aria-label={`${roleMeta.railLabel} #${displayNum}, durum ${verdict.stamp}: ${c.identity.title}`}
+                    onClick={() => {
+                      setSelectedKey(c.identity.caseKey);
+                      setDiscoveryOpen(false);
+                      setActionsMenuOpen(false);
+                      bridge.send({ type: "cases.select", caseKey: c.identity.caseKey });
+                    }}
+                  >
+                    <span
+                      className="ds-case-glyph"
+                      data-role={c.identity.caseRole}
+                      aria-hidden="true"
+                    >
+                      {roleMeta.glyph}
                     </span>
-                  </div>
-                  <div className="case-card-title">{c.identity.title}</div>
-                  <div className="case-card-meta">
-                    <span>{c.activeOwner.shortLabel}</span>
-                    <span>· {c.activeDomainLabel}</span>
-                    {c.pausedOwners.length > 0 ? (
-                      <span className="mono">· ⏸ {c.pausedOwners.length}</span>
-                    ) : null}
-                    {c.telemetry.consultationTurnCount > 0 ? (
-                      <span className="mono">· Danışma:{c.telemetry.consultationTurnCount}</span>
-                    ) : null}
-                  </div>
-                </button>
-              );
-            })}
+                    <span className="ds-case-head">
+                      <span className="ds-case-num">#{displayNum}</span>
+                      <span className="ds-stamp" data-tone={verdict.tone}>
+                        {verdict.stamp}
+                      </span>
+                    </span>
+                    <span className="ds-case-title">{c.identity.title}</span>
+                    <span className="ds-case-role">{roleMeta.railLabel}</span>
+                  </button>
+                );
+              })
+            )}
           </div>
         </nav>
 
-        {/* CENTER COLUMN: Either Surface & Potential Issue Discovery OR Active Case Focus Stage */}
+        {/* CENTER STAGE: Surface Discovery OR 1-Second Diagnostic Hero + Turn Stage + Dock */}
         {discoveryOpen ? (
           <SurfaceDiscoveryPane
             discovery={discovery}
@@ -846,58 +862,103 @@ export function App(): JSX.Element {
               });
             }}
           />
-        ) : activeCase ? (
-          <main className="stage-column" aria-label="Aktif vaka odak sahnesi">
-            {/* LAYER 3: Sovereign Ownership Spine */}
-            <section className="ownership-spine" aria-label="Egemen sahiplik omurgası">
-              <div className="spine-row-main">
-                <div className="owner-badges">
-                  {activeRoleMeta ? (
-                    <span className={`owner-capsule ${activeRoleMeta.tone}`}>
-                      <Icon name={activeRoleMeta.isReviewer ? "eye" : "pr"} size={12} />
-                      <span>{activeRoleMeta.label}</span>
-                    </span>
-                  ) : null}
-
-                  <span
-                    className={`owner-capsule ${
-                      activeCase.activeOwner.kind === "unassigned" ? "tone-warn" : "tone-ok"
-                    }`}
-                    title={activeCase.ownershipEnvelopeBadge}
+        ) : activeCase && activeRoleMeta ? (
+          <main className="ds-stage" aria-label="Aktif vaka odak sahnesi">
+            {/* LAYER 3: Pinned 1-Second Case Identity & Verdict Hero */}
+            <section className="ds-hero" aria-label="Vaka kimliği ve anlık teşhis">
+              <div className="ds-signature-row">
+                <span className="ds-signature" data-role={activeCase.identity.caseRole}>
+                  {activeRoleMeta.glyph} {activeRoleMeta.heroSignature}
+                  <a
+                    href={activeExternalUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="ds-signature-num"
+                    title="GitHub üzerinde aç"
                   >
-                    <Icon
-                      name={activeCase.activeOwner.kind === "unassigned" ? "question" : "dot"}
-                      size={11}
-                    />
-                    <span>{activeCase.activeOwner.shortLabel}</span>
-                    {activeCase.telemetry.headSha ? (
-                      <span className="mono">· {activeCase.telemetry.headSha.slice(0, 8)}</span>
-                    ) : null}
-                  </span>
+                    #{activeDisplayNumber} ↗
+                  </a>
+                </span>
+                <span className="ds-repo">{activeCase.identity.repo}</span>
+              </div>
 
+              <h1 className="ds-title">{activeCase.identity.title}</h1>
+
+              <div
+                className="ds-verdict"
+                role="status"
+                data-tone={activeCase.verdict?.tone ?? "run"}
+              >
+                <span className="ds-verdict-stamp">
+                  {activeCase.verdict?.stamp ?? "AKTİF"}
+                </span>
+                <span className="ds-verdict-text">
+                  {activeCase.verdict?.sentence ?? activeCase.activeDomainLabel}
+                </span>
+              </div>
+
+              <div className="ds-plumbing-row">
+                <div className="ds-plumbing">
+                  <span className="owner-capsule">{activeCase.activeOwner.shortLabel}</span>
+                  {activeCase.telemetry.headSha ? (
+                    <>
+                      <span className="ds-plumbing-sep">·</span>
+                      <span>{activeCase.telemetry.headSha.slice(0, 8)}</span>
+                    </>
+                  ) : null}
+                  {activeCase.gitFacts.branch ? (
+                    <>
+                      <span className="ds-plumbing-sep">·</span>
+                      <span>{activeCase.gitFacts.branch}</span>
+                    </>
+                  ) : null}
+                  {activeCase.telemetry.locSummary ? (
+                    <>
+                      <span className="ds-plumbing-sep">·</span>
+                      <span>{activeCase.telemetry.locSummary}</span>
+                    </>
+                  ) : null}
+                  {activeCase.telemetry.rating ? (
+                    <>
+                      <span className="ds-plumbing-sep">·</span>
+                      <span>{activeCase.telemetry.rating}</span>
+                    </>
+                  ) : null}
                   {activeCase.pausedOwners.length > 0 ? (
-                    <button
-                      type="button"
-                      className="paused-chip tone-neutral"
-                      aria-label={`Askıdaki ${activeCase.pausedOwners.length} önceki oturumu incele`}
-                      onClick={() => setPausedModalOpen(true)}
-                    >
-                      <Icon name="pause" size={12} />
-                      <span>
-                        {activeCase.pausedOwners.length} Askıda (
+                    <>
+                      <span className="ds-plumbing-sep">·</span>
+                      <button
+                        type="button"
+                        className="ds-plumbing-btn"
+                        onClick={() => setPausedModalOpen(true)}
+                      >
+                        ⏸ {activeCase.pausedOwners.length} askıda (
                         {activeCase.pausedOwners[0]!.owner.shortLabel})
+                      </button>
+                    </>
+                  ) : null}
+                  {activeCase.telemetry.consultationTurnCount > 0 ? (
+                    <>
+                      <span className="ds-plumbing-sep">·</span>
+                      <span>danışma: {activeCase.telemetry.consultationTurnCount} tur</span>
+                    </>
+                  ) : null}
+                  {activeCase.priorSessions && activeCase.priorSessions.length > 0 ? (
+                    <>
+                      <span className="ds-plumbing-sep">·</span>
+                      <span>
+                        geçmiş: {activeCase.priorSessions.map((ps) => ps.label).join(", ")}
                       </span>
-                    </button>
+                    </>
                   ) : null}
                 </div>
 
-                {/* Secondary Actions Menu (`İşlemler ▾` — sole entry point for Consult & Transfer!) */}
                 {!activeCase.archived ? (
-                  <div className="owner-badges">
+                  <div className="ds-hero-tools">
                     {agentTargets.length > 0 ? (
                       <button
                         type="button"
-                        className="btn-ghost"
+                        className="ds-btn"
                         onClick={() =>
                           openAgentPickerForCase({
                             actionId:
@@ -908,120 +969,53 @@ export function App(): JSX.Element {
                           })
                         }
                       >
-                        <Icon name="terminal" size={12} />
                         <span>
-                          {activeCase.activeOwner.handoffId ? "Asistan Değiştir" : "Asistan Seç"}
+                          {activeCase.activeOwner.handoffId ? "Asistan değiştir" : "Asistan seç"}
                         </span>
                       </button>
                     ) : null}
 
-                  <div ref={actionsMenuRef} className="actions-menu-wrap">
-                    <button
-                      type="button"
-                      className="btn-ghost"
-                      aria-haspopup="menu"
-                      aria-expanded={actionsMenuOpen}
-                      onClick={() => setActionsMenuOpen((v) => !v)}
-                    >
-                      <span>İşlemler</span>
-                      <Icon name="chevronDown" size={12} />
-                    </button>
+                    <div ref={actionsMenuRef} className="ds-menu-wrap">
+                      <button
+                        type="button"
+                        className="ds-btn"
+                        aria-haspopup="menu"
+                        aria-expanded={actionsMenuOpen}
+                        onClick={() => setActionsMenuOpen((v) => !v)}
+                      >
+                        <span>İşlemler ▾</span>
+                      </button>
 
-                    {actionsMenuOpen ? (
-                      <div className="actions-dropdown" role="menu" aria-label="İkincil vaka işlemleri">
-                        {activeCase.secondaryActions.map((sec) => (
-                          <button
-                            key={`${sec.actionId}_${sec.pausedId ?? sec.label}`}
-                            type="button"
-                            role="menuitem"
-                            className="menu-item-btn"
-                            onClick={() => handleSecondarySelect(sec)}
-                          >
-                            <span className="menu-item-title">
-                              <Icon
-                                name={
-                                  sec.category === "consult"
-                                    ? "consult"
-                                    : sec.category === "transfer"
-                                      ? "transfer"
-                                      : sec.category === "paused"
-                                        ? "pause"
-                                        : "archive"
-                                }
-                                size={13}
-                              />
-                              <span>{sec.label}</span>
-                            </span>
-                            <span className="menu-item-desc">{sec.description}</span>
-                          </button>
-                        ))}
-                      </div>
-                    ) : null}
-                  </div>
+                      {actionsMenuOpen ? (
+                        <div className="ds-menu" role="menu" aria-label="İkincil vaka işlemleri">
+                          {activeCase.secondaryActions.map((sec) => (
+                            <button
+                              key={`${sec.actionId}_${sec.pausedId ?? sec.label}`}
+                              type="button"
+                              role="menuitem"
+                              className="ds-menu-item"
+                              onClick={() => handleSecondarySelect(sec)}
+                            >
+                              <span className="ds-menu-item-title">{sec.label}</span>
+                              <span className="ds-menu-item-desc">{sec.description}</span>
+                            </button>
+                          ))}
+                        </div>
+                      ) : null}
+                    </div>
                   </div>
                 ) : null}
               </div>
-
-              <div className="spine-telemetry-row">
-                <span className="meta-chip mono">
-                  {activeCase.identity.caseRole === "reviewed_pr"
-                    ? "İnceleyici zarfı: Dal mutasyonu / push kilitli"
-                    : activeCase.ownershipEnvelopeBadge}
-                </span>
-                <span className={`pill-stat ${ciToneClass(activeCase.telemetry.ciSummary)}`}>
-                  {activeCase.telemetry.ciSummary}
-                </span>
-                <span className="meta-chip mono">{activeCase.telemetry.mergeSummary}</span>
-                {activeCase.telemetry.locSummary ? (
-                  <span className="meta-chip mono">{activeCase.telemetry.locSummary}</span>
-                ) : null}
-                {activeCase.telemetry.rating ? (
-                  <span className="meta-chip">Derece: {activeCase.telemetry.rating}</span>
-                ) : null}
-              </div>
-
-              {activeCase.priorSessions && activeCase.priorSessions.length > 0 ? (
-                <div className="prior-sessions-row" aria-label="Tespit edilen geçmiş asistan oturumları">
-                  <span className="prior-session-label">
-                    <Icon name="spark" size={11} /> Geçmiş Oturumlar:
-                  </span>
-                  {activeCase.priorSessions.map((ps) => (
-                    <span
-                      key={`${ps.assistantKind}_${ps.sessionId}`}
-                      className="prior-session-chip"
-                      title={`${ps.label} · Eşleşme: ${ps.matchedBy}${ps.summary ? ` · ${ps.summary}` : ""}`}
-                    >
-                      <strong>{ps.label}</strong>
-                      <span className="mono">({ps.matchedBy})</span>
-                    </span>
-                  ))}
-                </div>
-              ) : null}
             </section>
 
-            {/* LAYER 4A: Scrollable Turn Transcript + Polymorphic TurnResponseHandler */}
-            <div className="turn-scroll-stage">
-              <div className="case-heading-block">
-                <div className="case-heading-eyebrow">
-                  <span className="mono">{activeCase.identity.caseKey}</span>
-                  <span>·</span>
-                  <span>{activeCase.activeDomainLabel}</span>
-                </div>
-                <h1 className="case-heading-title">{activeCase.identity.title}</h1>
-              </div>
-
-              <div className="turn-list" aria-label="Oturum tur geçmişi">
-                {activeCase.turns.map((turn) => {
-                  const cardClass =
-                    turn.speaker === "user"
-                      ? "turn-card turn-card-user"
-                      : turn.speaker === "system"
-                        ? "turn-card turn-card-system"
-                        : "turn-card";
-                  return (
-                    <article key={turn.turnId} className={cardClass}>
-                      <div className="turn-card-header">
-                        <strong>{turn.ownerLabel}</strong>
+            {/* LAYER 4A: Scrollable Turn History + Polymorphic TurnResponseHandler */}
+            <div className="ds-scroll">
+              {activeCase.turns.length > 0 ? (
+                <div className="ds-turn-list" aria-label="Oturum tur geçmişi">
+                  {activeCase.turns.map((turn) => (
+                    <article key={turn.turnId} className="ds-turn" data-speaker={turn.speaker}>
+                      <div className="ds-turn-by">
+                        <span>{turn.ownerLabel}</span>
                         <span className="mono">Tur #{turn.turnNumber}</span>
                       </div>
                       <div
@@ -1031,9 +1025,9 @@ export function App(): JSX.Element {
                         }}
                       />
                     </article>
-                  );
-                })}
-              </div>
+                  ))}
+                </div>
+              ) : null}
 
               <PolymorphicTurnResponseStage
                 caseView={activeCase}
@@ -1064,52 +1058,26 @@ export function App(): JSX.Element {
               />
             </div>
 
-            {/* LAYER 4B: Sticky Primary Action & Context-Chipped Free Conversation Dock */}
-            <footer className="action-dock" aria-label="Birincil tur aksiyonu ve serbest konuşma iskelesi">
+            {/* LAYER 4B: Sticky Action & Inline Free Conversation Dock */}
+            <footer className="ds-dock" aria-label="Aksiyon iskelesi ve serbest konuşma">
               {activeCase.primaryAction ? (
-                <>
-                  <div className="dock-rationale">
-                    <span>{activeCase.primaryAction.rationale}</span>
-                    {activeCase.primaryAction.guardOverrodeProposal ? (
-                      <span className="pill-stat tone-warn">
-                        <Icon name="shield" size={11} />
-                        <span>Çekirdek Koruması</span>
-                      </span>
-                    ) : null}
-                  </div>
-                  <button
-                    type="button"
-                    className="btn-primary-cta"
-                    disabled={visualBusy}
-                    onClick={handlePrimaryCta}
-                  >
-                    <span className="cta-verb">
-                      <Icon
-                        name={
-                          activeCase.identity.caseRole === "reviewed_pr"
-                            ? "eye"
-                            : activeCase.primaryAction.mutatesGitHub
-                              ? "pr"
-                              : "check"
-                        }
-                        size={15}
-                      />
-                      <span>{activeCase.primaryAction.verb}</span>
+                <div className="ds-dock-why">
+                  <span>{activeCase.primaryAction.rationale}</span>
+                  {activeCase.primaryAction.guardOverrodeProposal ? (
+                    <span className="ds-stamp" data-tone="warn">
+                      Çekirdek Koruması
                     </span>
-                    <span className="cta-detail">{activeCase.primaryAction.detail}</span>
-                  </button>
-                </>
+                  ) : null}
+                </div>
               ) : null}
 
               {activeCase.contextAttachments.length > 0 ? (
-                <div className="context-chip-list" aria-label="Mesaja eklenecek bağlam çipleri">
+                <div className="ds-chips" aria-label="Mesaja eklenecek bağlam çipleri">
                   {activeCase.contextAttachments.map((att) => (
-                    <span key={att.attachmentId} className="context-chip tone-primary">
-                      <Icon name="clip" size={12} />
+                    <span key={att.attachmentId} className="ds-chip">
                       <span>Bağlam eki · {att.sourceLabel}</span>
                       <button
                         type="button"
-                        className="chip-remove-btn"
                         aria-label={`Bağlam ekini kaldır: ${att.sourceLabel}`}
                         onClick={() => {
                           if (att.consultId && att.consultTurnNumber) {
@@ -1122,62 +1090,78 @@ export function App(): JSX.Element {
                           }
                         }}
                       >
-                        <Icon name="close" size={12} />
+                        ×
                       </button>
                     </span>
                   ))}
                 </div>
               ) : null}
 
-              {activeCase.responseStage.supportsInlineFreeChat ? (
-                <form className="free-chat-form" onSubmit={handleFreeChatSubmit}>
-                  <label htmlFor={`free-chat-${activeCase.identity.number}`} className="sr-only">
-                    {activeCase.activeOwner.shortLabel} oturumuna serbest konuşma mesajı
-                  </label>
-                  <textarea
-                    id={`free-chat-${activeCase.identity.number}`}
-                    className="free-chat-input"
-                    rows={1}
-                    placeholder={`${activeCase.activeOwner.shortLabel} oturumuna serbest mesaj… (Ctrl+Enter gönderir)`}
-                    value={freeChatValue}
-                    onInput={(e) =>
-                      setFreeChatByCase((prev) => ({
-                        ...prev,
-                        [caseKey]: (e.target as HTMLTextAreaElement).value,
-                      }))
-                    }
-                    onKeyDown={(e) => {
-                      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
-                        e.preventDefault();
-                        handleFreeChatSubmit();
-                      }
-                    }}
-                  />
+              <div className="ds-dock-row">
+                {activeCase.primaryAction ? (
                   <button
-                    type="submit"
-                    className="btn-send-chat"
-                    disabled={
-                      visualBusy ||
-                      (!freeChatValue.trim() && activeCase.contextAttachments.length === 0)
-                    }
+                    type="button"
+                    className="ds-cta btn-primary-cta"
+                    disabled={visualBusy}
+                    onClick={handlePrimaryCta}
                   >
-                    Gönder
+                    <span className="ds-cta-verb cta-verb">{activeCase.primaryAction.verb}</span>
+                    <span className="ds-cta-detail cta-detail">
+                      {activeCase.primaryAction.detail}
+                    </span>
                   </button>
-                </form>
-              ) : null}
+                ) : null}
+
+                {activeCase.responseStage.supportsInlineFreeChat ? (
+                  <form className="ds-chat free-chat-form" onSubmit={handleFreeChatSubmit}>
+                    <label htmlFor={`free-chat-${activeCase.identity.number}`} className="sr-only">
+                      {activeCase.activeOwner.shortLabel} oturumuna serbest konuşma mesajı
+                    </label>
+                    <textarea
+                      id={`free-chat-${activeCase.identity.number}`}
+                      className="ds-chat-input"
+                      rows={1}
+                      placeholder={`${activeCase.activeOwner.shortLabel} oturumuna serbest mesaj… (Ctrl+Enter)`}
+                      value={freeChatValue}
+                      onInput={(e) =>
+                        setFreeChatByCase((prev) => ({
+                          ...prev,
+                          [caseKey]: (e.target as HTMLTextAreaElement).value,
+                        }))
+                      }
+                      onKeyDown={(e) => {
+                        if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                          e.preventDefault();
+                          handleFreeChatSubmit();
+                        }
+                      }}
+                    />
+                    <button
+                      type="submit"
+                      className="ds-btn ds-btn-strong btn-send-chat"
+                      disabled={
+                        visualBusy ||
+                        (!freeChatValue.trim() && activeCase.contextAttachments.length === 0)
+                      }
+                    >
+                      Gönder
+                    </button>
+                  </form>
+                ) : null}
+              </div>
             </footer>
           </main>
         ) : (
-          <main className="stage-column">
-            <div className="turn-scroll-stage">
-              <p>Filtreyle eşleşen vaka bulunamadı.</p>
+          <main className="ds-stage">
+            <div className="ds-scroll">
+              <p className="ds-label">Filtreyle eşleşen vaka bulunamadı.</p>
             </div>
           </main>
         )}
 
         {/* LAYER 5 (Wide Inline): Isolated Side Consultation Pane */}
-        {activeCase && consultOpen && layoutMode === "wide" ? (
-          <aside className="consult-inline-pane" aria-label="İzole yan danışma paneli">
+        {activeCase && consultOpen && !discoveryOpen && layoutMode === "wide" ? (
+          <aside className="ds-consult" aria-label="İzole yan danışma paneli">
             <ConsultationDrawerContent
               caseView={activeCase}
               busy={visualBusy}
@@ -1200,20 +1184,19 @@ export function App(): JSX.Element {
       {/* Floating Non-Shifting Status Toast */}
       {toast ? (
         <div
-          className={`status-toast ${toast.kind === "ok" ? "tone-ok" : "tone-err"}`}
+          className="ds-toast status-toast"
+          data-kind={toast.kind}
           role="status"
           aria-live="polite"
         >
-          <span>
-            <Icon name={toast.kind === "ok" ? "check" : "alert"} size={13} /> {toast.text}
-          </span>
+          <span>{toast.text}</span>
           <button
             type="button"
-            className="chip-remove-btn"
+            className="ds-toast-close"
             aria-label="Durum bildirimini kapat"
             onClick={() => setToast(null)}
           >
-            <Icon name="close" size={12} />
+            ×
           </button>
         </div>
       ) : null}
@@ -1261,14 +1244,14 @@ export function App(): JSX.Element {
             <>
               <button
                 type="button"
-                className="btn-ghost"
+                className="ds-btn"
                 onClick={() => setTransferModalOpen(false)}
               >
                 Vazgeç
               </button>
               <button
                 type="button"
-                className="btn-send-chat"
+                className="ds-btn ds-btn-strong"
                 disabled={visualBusy}
                 onClick={() => {
                   setTransferModalOpen(false);
@@ -1280,14 +1263,11 @@ export function App(): JSX.Element {
             </>
           }
         >
-          <div className="check-row tone-primary">
-            <strong>Kayıpsız Askı (Paused) Güvencesi</strong>
-            <span>
-              Mevcut aktif oturum (<strong>{activeCase.activeOwner.label}</strong>) kapatılmaz veya
-              silinmez; <code>⏸ Askıda (Paused)</code> listesine alınır. İstenirse geri
-              devralınabilir ve iş bittiğinde ortak arşiv/temizlik adımında aynı akıbeti paylaşır.
-            </span>
-          </div>
+          <p>
+            Mevcut aktif oturum (<strong>{activeCase.activeOwner.label}</strong>) kapatılmaz veya
+            silinmez; <code>⏸ Askıda (Paused)</code> listesine alınır. İstenirse geri
+            devralınabilir ve iş bittiğinde ortak arşiv/temizlik adımında aynı akıbeti paylaşır.
+          </p>
         </FocusDialog>
       ) : null}
 
@@ -1301,30 +1281,29 @@ export function App(): JSX.Element {
           onClose={() => setPausedModalOpen(false)}
         >
           {activeCase.pausedOwners.map((p) => (
-            <div key={p.pausedId} className="check-row tone-neutral">
-              <div className="option-card-head">
-                <strong>
-                  <Icon name="pause" /> {p.owner.label}
-                </strong>
-                <span className="mono">{formatBytesMb(p.estimatedBytes)}</span>
-              </div>
-              <div>{p.reason}</div>
-              {p.lastHeadSha ? (
-                <div className="mono">Son SHA: {p.lastHeadSha.slice(0, 8)}</div>
-              ) : null}
-              <div>
-                <button
-                  type="button"
-                  className="btn-ghost"
-                  disabled={visualBusy}
-                  onClick={() => {
-                    setPausedModalOpen(false);
-                    dispatchIntent({ actionId: "resume_paused_owner", pausedId: p.pausedId });
-                  }}
-                >
-                  <Icon name="transfer" size={12} />
-                  <span>Sahipliği Bu Oturuma Geri Devral</span>
-                </button>
+            <div key={p.pausedId} className="ds-panel">
+              <div className="ds-panel-body">
+                <div className="ds-row-top">
+                  <strong>⏸ {p.owner.label}</strong>
+                  <span className="mono">{formatBytesMb(p.estimatedBytes)}</span>
+                </div>
+                <span className="ds-label">{p.reason}</span>
+                {p.lastHeadSha ? (
+                  <span className="ds-label mono">Son SHA: {p.lastHeadSha.slice(0, 8)}</span>
+                ) : null}
+                <div>
+                  <button
+                    type="button"
+                    className="ds-btn ds-btn-strong"
+                    disabled={visualBusy}
+                    onClick={() => {
+                      setPausedModalOpen(false);
+                      dispatchIntent({ actionId: "resume_paused_owner", pausedId: p.pausedId });
+                    }}
+                  >
+                    Sahipliği bu oturuma geri devral
+                  </button>
+                </div>
               </div>
             </div>
           ))}
@@ -1343,14 +1322,14 @@ export function App(): JSX.Element {
             <>
               <button
                 type="button"
-                className="btn-ghost"
+                className="ds-btn"
                 onClick={() => setClosureModalOpen(false)}
               >
                 Vazgeç
               </button>
               <button
                 type="button"
-                className="btn-send-chat"
+                className="ds-btn ds-btn-strong"
                 disabled={visualBusy}
                 onClick={() => {
                   setClosureModalOpen(false);
@@ -1360,40 +1339,45 @@ export function App(): JSX.Element {
                   });
                 }}
               >
-                Ortak Akıbeti Uygula
+                Ortak akıbeti uygula
               </button>
             </>
           }
         >
-          <p>
-            Bu vaka için açılmış aktif oturum, askıdaki (<code>paused</code>) tüm oturumlar ve yan
-            danışma kayıtları tek atomik işlemde aynı kapanış akıbetini paylaşır:
+          <p className="ds-label">
+            Aktif oturum, askıdaki tüm oturumlar ve yan danışma kayıtları tek atomik işlemde aynı
+            kapanış akıbetini paylaşır:
           </p>
-          <div className="check-grid">
-            <div className="check-row tone-ok">
-              <strong>Aktif Sahip: {activeCase.activeOwner.label}</strong>
-              <span className="mono">
-                {activeCase.gitFacts.worktreePath ?? "Uzak oturum"} ·{" "}
-                {formatBytesMb(activeCase.gitFacts.estimatedBytes)}
-              </span>
+          <div className="ds-panel">
+            <div className="ds-rows">
+              <div className="ds-row">
+                <div className="ds-row-top">
+                  <strong>✓ Aktif: {activeCase.activeOwner.label}</strong>
+                  <span className="mono">{formatBytesMb(activeCase.gitFacts.estimatedBytes)}</span>
+                </div>
+                <span className="ds-label mono">
+                  {activeCase.gitFacts.worktreePath ?? "Uzak oturum"}
+                </span>
+              </div>
+              {activeCase.pausedOwners.map((p) => (
+                <div key={p.pausedId} className="ds-row">
+                  <div className="ds-row-top">
+                    <span>⏸ Askıda: {p.owner.label}</span>
+                    <span className="mono">{formatBytesMb(p.estimatedBytes)}</span>
+                  </div>
+                </div>
+              ))}
+              {activeCase.consultations.map((c) => (
+                <div key={c.consultId} className="ds-row">
+                  <div className="ds-row-top">
+                    <span>Danışma: {c.peerLabel}</span>
+                    <span className="mono">{c.turns.length} tur</span>
+                  </div>
+                </div>
+              ))}
             </div>
-            {activeCase.pausedOwners.map((p) => (
-              <div key={p.pausedId} className="check-row tone-neutral">
-                <strong>
-                  <Icon name="pause" /> Askıda: {p.owner.label}
-                </strong>
-                <span className="mono">{formatBytesMb(p.estimatedBytes)}</span>
-              </div>
-            ))}
-            {activeCase.consultations.map((c) => (
-              <div key={c.consultId} className="check-row tone-neutral">
-                <strong>
-                  <Icon name="consult" /> {c.peerLabel} ({c.turns.length} tur)
-                </strong>
-              </div>
-            ))}
           </div>
-          <label className="menu-item-title">
+          <label className="ds-menu-item-title">
             <input
               type="checkbox"
               checked={cleanDiskChecked}
@@ -1404,7 +1388,7 @@ export function App(): JSX.Element {
         </FocusDialog>
       ) : null}
 
-      {/* MODAL 4: Target Local Assistant Picker (Codex / Claude Code / OpenClaw / Antigravity IDE) */}
+      {/* MODAL 4: Target Local Assistant Picker */}
       <FocusDialog
         open={agentPicker !== null}
         titleId="dialog-agent-picker-title"
@@ -1415,14 +1399,14 @@ export function App(): JSX.Element {
           <>
             <button
               type="button"
-              className="btn-ghost"
+              className="ds-btn"
               onClick={() => setAgentPicker(null)}
             >
               Vazgeç
             </button>
             <button
               type="button"
-              className="btn-send-chat"
+              className="ds-btn ds-btn-strong"
               disabled={visualBusy || !chosenAgentId}
               onClick={() => {
                 if (!agentPicker) return;
@@ -1465,13 +1449,13 @@ export function App(): JSX.Element {
           </>
         }
       >
-        <p>
+        <p className="ds-label">
           {agentPicker?.kind === "surface_issue"
             ? `${agentPicker.pick.repo}#${agentPicker.pick.issueNumber} (${agentPicker.pick.title}) için izole çalışma oturumunu hangi yerel asistanla başlatmak istiyorsunuz?`
-            : "Bu çalışma dizininde henüz bağlı bir HUD işçisi yok. Sahte kayıt düşmek yerine görevi gerçek bir yerel asistana bağlayın veya Antigravity IDE devir paketini kopyalayın:"}
+            : "Bu çalışma dizininde henüz bağlı bir HUD işçisi yok. Görevi gerçek bir yerel asistana bağlayın veya Antigravity IDE devir paketini kopyalayın:"}
         </p>
 
-        <div className="agent-picker-list" role="radiogroup" aria-label="Hedef yerel asistan listesi">
+        <div className="ds-option-list" role="radiogroup" aria-label="Hedef yerel asistan listesi">
           {agentTargets.map((target) => {
             const checked = chosenAgentId === target.id;
             return (
@@ -1480,14 +1464,11 @@ export function App(): JSX.Element {
                 type="button"
                 role="radio"
                 aria-checked={checked}
-                className="agent-target-option"
+                className="ds-option"
                 onClick={() => setChosenAgentId(target.id)}
               >
-                <span className="menu-item-title">
-                  <Icon name={target.runtime === "ide" ? "spark" : "terminal"} size={13} />
-                  <span>{target.label}</span>
-                </span>
-                <span className="menu-item-desc mono">
+                <strong>{target.label}</strong>
+                <span className="ds-option-desc mono">
                   {target.runtime === "ide"
                     ? "Çalışma dizinini açar ve bağlamlı görev metnini panoya kopyalar"
                     : `${target.runtime.toUpperCase()} · ${target.transport.toUpperCase()} · clawhandoff işçisi`}
@@ -1497,19 +1478,19 @@ export function App(): JSX.Element {
           })}
         </div>
 
-        <label className="menu-item-title" htmlFor="agent-picker-note">
-          <span>Ek Yönerge / Görev Notu (isteğe bağlı):</span>
+        <label className="ds-label" htmlFor="agent-picker-note">
+          Ek yönerge / görev notu (isteğe bağlı):
         </label>
         <textarea
           id="agent-picker-note"
-          className="agent-picker-textarea"
+          className="ds-textarea"
           placeholder="Asistana iletilecek ek bağlam veya özel talimat…"
           value={pickerPromptText}
           onInput={(e) => setPickerPromptText((e.target as HTMLTextAreaElement).value)}
         />
 
         {agentPicker?.kind === "surface_issue" && chosenAgentId !== "antigravity-ide" ? (
-          <label className="menu-item-title">
+          <label className="ds-menu-item-title">
             <input
               type="checkbox"
               checked={pickerPostClaim}
