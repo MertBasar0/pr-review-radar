@@ -23,13 +23,16 @@ export interface HostStatePayload {
   highContrast?: boolean;
   sidecarHealthy?: boolean;
   includeArchived?: boolean;
+  sweepInProgress?: boolean;
+  lastSweepAt?: string | null;
+  sweepNotice?: string | null;
   lastReceipt?: ActionReceipt | null;
   lastError?: string | null;
 }
 
 export type SceneToHostEnvelope =
   | { type: "scene.ready"; includeArchived?: boolean }
-  | { type: "cases.refresh"; includeArchived?: boolean }
+  | { type: "cases.refresh"; includeArchived?: boolean; liveSweep?: boolean; silent?: boolean }
   | { type: "cases.select"; caseKey: string }
   | { type: "intent.dispatch"; intent: IntentMessage }
   | { type: "surface.analyze"; topic: string; agent?: string }
@@ -162,6 +165,11 @@ export function createHostBridgeClient(): HostBridgeClient {
         if (typeof msg.includeArchived === "boolean") {
           includeArchived = msg.includeArchived;
         }
+        const nowIso = new Date().toISOString();
+        const notice =
+          msg.type === "cases.refresh" && msg.liveSweep && !msg.silent
+            ? "Demo vakaları yenilendi."
+            : null;
         queueMicrotask(() =>
           emit({
             type: "host.state",
@@ -173,6 +181,9 @@ export function createHostBridgeClient(): HostBridgeClient {
               highContrast: false,
               sidecarHealthy: true,
               includeArchived,
+              sweepInProgress: false,
+              lastSweepAt: nowIso,
+              sweepNotice: notice,
             },
           }),
         );

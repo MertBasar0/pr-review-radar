@@ -5,6 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { ExternalSessionDiscovery } from "../adapters/external-session-discovery.ts";
 import { LiveMutationAdapter } from "../adapters/live-mutation-adapter.ts";
+import { LiveRadarSweepAdapter } from "../adapters/live-radar-sweep-adapter.ts";
 import { LocalAgentBridge } from "../adapters/local-agent-bridge.ts";
 import { SurfaceDiscoveryAdapter } from "../adapters/surface-discovery-adapter.ts";
 import { ActionArbitrator } from "../domain/action-arbitrator.ts";
@@ -338,6 +339,148 @@ test("F5.3 SurfaceDiscoveryAdapter parses surface-brief opportunities, openIssue
     assert.equal(snap.brief?.opportunities[0]?.primaryIssueNumber, 111631);
     assert.equal(snap.brief?.openIssues[0]?.noNewFixPr, true);
     assert.equal(snap.brief?.openIssues[0]?.priority, "P1");
+  } finally {
+    await fs.rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test("F5.4 radar.sweep refreshes PR slices, archives newly merged PRs, and reconciles finished worker turns", async () => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "odak-f5-sweep-"));
+  try {
+    await fs.mkdir(path.join(tmp, "state", "handoffs"), { recursive: true });
+    await fs.writeFile(
+      path.join(tmp, "state", "config.json"),
+      JSON.stringify({ viewerHandle: "MertBasar0", repositories: ["openclaw/openclaw"] }),
+      "utf8",
+    );
+
+    const store = new WorkCaseStore(":memory:");
+    // Existing PR #210001 was open in SQLite before the live GitHub sweep
+    store.upsertCase(
+      new WorkCase({
+        repo: "openclaw/openclaw",
+        number: 210001,
+        originKind: "pull_request",
+        caseRole: "authored_pr",
+        title: "fix: merged overnight",
+        prFacts: {
+          binding: {
+            number: 210001,
+            url: "https://github.com/openclaw/openclaw/pull/210001",
+            branch: "fix/overnight",
+            base: "main",
+            fork: null,
+            author: "MertBasar0",
+          },
+          state: "open",
+        },
+      }),
+    );
+
+    // Existing local worker case #210002 was in phase="running" before worker finished on disk
+    store.upsertCase(
+      new WorkCase({
+        repo: "openclaw/openclaw",
+        number: 210002,
+        originKind: "issue",
+        caseRole: "issue_work",
+        title: "fix: worker running",
+        ownership: {
+          activeOwner: {
+            kind: "local",
+            provider: "codex",
+            targetId: "win-codex",
+            label: "Windows Codex",
+            shortLabel: "Yerel · Win-Codex",
+            handoffId: "hoff_210002",
+          },
+        },
+        bridgeFacts: { phase: "running" },
+      }),
+    );
+
+    const sweepAdapter = new LiveRadarSweepAdapter({
+      hudRoot: tmp,
+      stateSourceRoot: tmp,
+      customRunner: async (activePrs) => {
+        assert.ok(activePrs.some((p) => p.number === 210001));
+        // Simulate fresh authored slice written by GitHub sweep (#210003 newly opened, #210001 merged)
+        await fs.writeFile(
+          path.join(tmp, "state", "openclaw__openclaw-authored.json"),
+          JSON.stringify([
+            {
+              number: 210003,
+              title: "feat: freshly opened PR",
+              url: "https://github.com/openclaw/openclaw/pull/210003",
+              author: { login: "MertBasar0" },
+              headRefName: "feat/fresh",
+              mergeable: "MERGEABLE",
+              mergeStateStatus: "CLEAN",
+            },
+          ]),
+          "utf8",
+        );
+        // Simulate worker finishing turn on disk
+        await fs.writeFile(
+          path.join(tmp, "state", "handoffs", "session-issue-210002.json"),
+          JSON.stringify({
+            repo: "openclaw/openclaw",
+            issueNumber: 210002,
+            handoffId: "hoff_210002",
+            turnId: "turn_done_2",
+            turnNumber: 2,
+            phase: "settled",
+            lastReplySummary: "Kök neden onarıldı ve testler geçti.",
+          }),
+          "utf8",
+        );
+        return {
+          ok: true,
+          sweptAt: "2026-12-14T02:20:00.000Z",
+          durationMs: 420,
+          repositoriesSwept: ["openclaw/openclaw"],
+          openPrCount: 1,
+          closedOrMergedCount: 1,
+          terminalPrUpdates: new Map([["openclaw/openclaw#210001", "merged"]]),
+          warning: null,
+        };
+      },
+    });
+
+    const sidecar = new OdakSahnesiSidecar(store, new ActionArbitrator(), {
+      syncSourceRoot: tmp,
+      radarSweepAdapter: sweepAdapter,
+    });
+
+    const res = await sidecar.handleRequest({
+      jsonrpc: "2.0",
+      id: 99,
+      method: "radar.sweep",
+      params: { includeArchived: false },
+    });
+    assert.equal(res.error, undefined);
+    const result = res.result as {
+      ok: boolean;
+      openPrCount: number;
+      closedOrMergedCount: number;
+      lastSweepAt: string;
+      cases: Array<{ identity: { caseKey: string } }>;
+    };
+    assert.equal(result.ok, true);
+    assert.equal(result.closedOrMergedCount, 1);
+    assert.equal(result.lastSweepAt, "2026-12-14T02:20:00.000Z");
+
+    // #210001 was merged & archived; #210003 appeared; #210002 transitioned to settled with new agent turn!
+    const mergedCase = store.getCase("openclaw/openclaw#210001");
+    assert.equal(mergedCase?.prFacts.state, "merged");
+    assert.equal(mergedCase?.archived, true);
+    assert.ok(!result.cases.some((c) => c.identity.caseKey === "openclaw/openclaw#210001"));
+    assert.ok(result.cases.some((c) => c.identity.caseKey === "openclaw/openclaw#210003"));
+
+    const settledCase = store.getCase("openclaw/openclaw#210002");
+    assert.equal(settledCase?.bridgeFacts.phase, "settled");
+    assert.ok((settledCase?.turns.length ?? 0) >= 1);
+    store.close();
   } finally {
     await fs.rm(tmp, { recursive: true, force: true });
   }

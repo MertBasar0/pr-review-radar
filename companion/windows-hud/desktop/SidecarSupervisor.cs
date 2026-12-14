@@ -23,7 +23,11 @@ internal sealed class SidecarSupervisor : IAsyncDisposable
         "cases.list",
         "cases.get",
         "cases.importLegacy",
+        "radar.sweep",
         "intent.dispatch",
+        "surface.get",
+        "surface.analyze",
+        "surface.startIssue",
     };
 
     private readonly HostOptions _options;
@@ -112,8 +116,9 @@ internal sealed class SidecarSupervisor : IAsyncDisposable
                 _writeLock.Release();
             }
 
+            int timeoutSeconds = string.Equals(method, "radar.sweep", StringComparison.Ordinal) ? 75 : 20;
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeoutCts.CancelAfter(TimeSpan.FromSeconds(20));
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
             using CancellationTokenRegistration reg = timeoutCts.Token.Register(() =>
                 tcs.TrySetException(new TimeoutException($"Sidecar RPC '{method}' timed out.")));
 

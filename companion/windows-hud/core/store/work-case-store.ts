@@ -170,13 +170,17 @@ export class WorkCaseStore {
   }
 
   /**
-   * Live state synchronization: imports newly discovered PRs and updates live Git/worktree/PR facts
+   * Live state synchronization: imports newly discovered PRs and updates live Git/worktree/PR/bridge facts
    * on existing cases while preserving Odak Sahnesi operator turns, paused owners, context chips,
    * and explicit archive decisions stored in SQLite.
    */
-  async syncFromLegacyHudRoot(hudRoot: string): Promise<WorkCase[]> {
+  async syncFromLegacyHudRoot(
+    hudRoot: string,
+    terminalPrUpdates?: ReadonlyMap<string, "merged" | "closed">,
+  ): Promise<WorkCase[]> {
     const freshList = await readLegacyHudState(hudRoot);
     const merged: WorkCase[] = [];
+    const nowIso = new Date().toISOString();
 
     for (const fresh of freshList) {
       const existing = this.getCase(fresh.identity.caseKey);
@@ -185,19 +189,56 @@ export class WorkCaseStore {
         continue;
       }
 
-      // Refresh live Git worktree & PR status while preserving active SQLite ownership/turns/archive state
+      // Refresh live Git worktree, bridge worker phase & PR status while preserving active SQLite ownership/archive state
       existing.identity.title = fresh.identity.title || existing.identity.title;
       existing.identity.caseRole = fresh.identity.caseRole;
       existing.identity.prAuthor = fresh.identity.prAuthor ?? existing.identity.prAuthor;
-      existing.prFacts = { ...fresh.prFacts };
 
-      if (fresh.gitFacts.worktreePath && !existing.gitFacts.worktreePath) {
+      if (fresh.prFacts.binding !== null || fresh.prFacts.state !== null) {
+        existing.prFacts = { ...fresh.prFacts };
+      }
+
+      if (fresh.gitFacts.worktreePath) {
         existing.gitFacts.worktreePath = fresh.gitFacts.worktreePath;
         existing.gitFacts.externalWorktree = fresh.gitFacts.externalWorktree;
+      }
+      if (fresh.gitFacts.branch) {
+        existing.gitFacts.branch = fresh.gitFacts.branch;
       }
       if (fresh.gitFacts.candidateSha) {
         existing.gitFacts.candidateSha = fresh.gitFacts.candidateSha;
       }
+      if (fresh.gitFacts.verificationState !== "unverified") {
+        existing.gitFacts.verificationState = fresh.gitFacts.verificationState;
+        existing.gitFacts.verificationError = fresh.gitFacts.verificationError;
+      }
+
+      // Reconcile background worker completion/failure from session-issue-*.json into SQLite
+      if (
+        existing.ownership.activeOwner.kind === "local" &&
+        (existing.bridgeFacts.phase === "running" ||
+          existing.bridgeFacts.phase === "starting" ||
+          fresh.bridgeFacts.phase !== "idle")
+      ) {
+        existing.bridgeFacts = { ...existing.bridgeFacts, ...fresh.bridgeFacts };
+      }
+
+      // Append any newly completed agent/system turns from disk that are not yet in SQLite
+      if (fresh.turns.length > 0) {
+        const knownTurnIds = new Set(existing.turns.map((t) => t.turnId));
+        let addedTurn = false;
+        for (const t of fresh.turns) {
+          if (!knownTurnIds.has(t.turnId)) {
+            existing.turns.push(t);
+            knownTurnIds.add(t.turnId);
+            addedTurn = true;
+          }
+        }
+        if (addedTurn) {
+          existing.updatedAt = nowIso;
+        }
+      }
+
       if (existing.ownership.isUnassigned() && !fresh.ownership.isUnassigned()) {
         existing.ownership.activeOwner = { ...fresh.ownership.activeOwner };
       }
@@ -206,6 +247,29 @@ export class WorkCaseStore {
       }
 
       merged.push(existing);
+    }
+
+    if (terminalPrUpdates && terminalPrUpdates.size > 0) {
+      const mergedByKey = new Map(merged.map((c) => [c.identity.caseKey, c]));
+      for (const active of this.listCases({ includeArchived: false })) {
+        const boundPrKey =
+          active.prFacts.binding?.number
+            ? `${active.identity.repo}#${active.prFacts.binding.number}`.toLowerCase()
+            : null;
+        const termState =
+          terminalPrUpdates.get(active.identity.caseKey) ??
+          (boundPrKey ? terminalPrUpdates.get(boundPrKey) : undefined);
+        if (!termState) continue;
+
+        const target = mergedByKey.get(active.identity.caseKey) ?? active;
+        target.prFacts.state = termState;
+        target.archived = true;
+        target.updatedAt = nowIso;
+        if (!mergedByKey.has(target.identity.caseKey)) {
+          merged.push(target);
+          mergedByKey.set(target.identity.caseKey, target);
+        }
+      }
     }
 
     this.upsertMany(merged);

@@ -43,7 +43,7 @@ public partial class MainWindow : Window
                 ToggleWindowVisibility,
                 mode => Dispatcher.Invoke(() => SetLayoutMode(mode)),
                 pin => Dispatcher.Invoke(() => SetTopmost(pin)),
-                () => _ = _broker?.BroadcastFullStateAsync(),
+                () => _ = _broker?.TriggerRefreshAsync(liveSweep: true),
                 RequestApplicationExit);
         }
 
@@ -56,7 +56,8 @@ public partial class MainWindow : Window
             () => Dispatcher.Invoke(HideToTray),
             text => Dispatcher.Invoke(() => Clipboard.SetText(text)),
             () => Dispatcher.Invoke(ReadWindowMetrics),
-            count => Dispatcher.Invoke(() => _tray?.UpdateYourTurnBadge(count)));
+            count => Dispatcher.Invoke(() => _tray?.UpdateYourTurnBadge(count)),
+            smokeTest: options.SmokeTest);
 
         Loaded += OnMainWindowLoaded;
         SizeChanged += OnMainWindowSizeChanged;

@@ -105,6 +105,21 @@ function readStoredTheme(): HostThemeId {
   return "obsidian";
 }
 
+function formatSweepClock(iso: string | null): string | null {
+  if (!iso) return null;
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return null;
+  try {
+    return new Date(ms).toLocaleTimeString("tr-TR", {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+  } catch {
+    return null;
+  }
+}
+
 export function App(): JSX.Element {
   const bridge = useMemo(() => createHostBridgeClient(), []);
 
@@ -119,6 +134,8 @@ export function App(): JSX.Element {
   const [theme, setTheme] = useState<HostThemeId>(readStoredTheme);
   const [palette, setPalette] = useState<PaletteMode>("std");
   const [includeArchived, setIncludeArchived] = useState(false);
+  const [sweepInProgress, setSweepInProgress] = useState(false);
+  const [lastSweepAt, setLastSweepAt] = useState<string | null>(null);
 
   // Instant search & role filtering (#202096, #198572, Reviewed PRs, etc.)
   const [searchQuery, setSearchQuery] = useState("");
@@ -236,6 +253,12 @@ export function App(): JSX.Element {
         if (typeof msg.payload.includeArchived === "boolean") {
           setIncludeArchived(msg.payload.includeArchived);
         }
+        if (typeof msg.payload.sweepInProgress === "boolean") {
+          setSweepInProgress(msg.payload.sweepInProgress);
+        }
+        if (msg.payload.lastSweepAt !== undefined) {
+          setLastSweepAt(msg.payload.lastSweepAt ?? null);
+        }
         setSelectedKey((prev) => {
           if (
             msg.payload.selectedCaseKey &&
@@ -250,6 +273,8 @@ export function App(): JSX.Element {
         });
         if (msg.payload.lastError) {
           showToast("err", msg.payload.lastError);
+        } else if (msg.payload.sweepNotice) {
+          showToast("ok", msg.payload.sweepNotice);
         }
         endFlight();
       } else if (msg.type === "host.windowMetrics") {
@@ -346,10 +371,19 @@ export function App(): JSX.Element {
     const hasBackgroundWork = waitingCount > 0 || Boolean(discovery?.analysisRunning);
     if (!hasBackgroundWork) return;
     const timer = window.setInterval(() => {
-      bridge.send({ type: "cases.refresh", includeArchived });
+      bridge.send({ type: "cases.refresh", includeArchived, liveSweep: false, silent: true });
     }, 4_500);
     return () => window.clearInterval(timer);
   }, [bridge, waitingCount, discovery?.analysisRunning, includeArchived]);
+
+  // Periodic background GitHub sweep every 4 minutes so open PR/CI/merge states stay live automatically
+  useEffect(() => {
+    if (!bridge.isNativeHost) return;
+    const timer = window.setInterval(() => {
+      bridge.send({ type: "cases.refresh", includeArchived, liveSweep: true, silent: true });
+    }, 4 * 60_000);
+    return () => window.clearInterval(timer);
+  }, [bridge, includeArchived]);
 
   const openAgentPickerForCase = (partial: Omit<IntentMessage, "intentId" | "caseKey">) => {
     if (!activeCase) return;
@@ -581,7 +615,7 @@ export function App(): JSX.Element {
             onClick={() => {
               const next = !includeArchived;
               setIncludeArchived(next);
-              bridge.send({ type: "cases.refresh", includeArchived: next });
+              bridge.send({ type: "cases.refresh", includeArchived: next, liveSweep: false });
             }}
           >
             <Icon name="archive" size={12} />
@@ -634,11 +668,32 @@ export function App(): JSX.Element {
 
           <button
             type="button"
-            className="btn-ghost"
-            aria-label="Vakaları yenile"
-            onClick={() => bridge.send({ type: "cases.refresh", includeArchived })}
+            className="btn-ghost btn-live-refresh"
+            aria-label="Vakaları GitHub ve yerelden yenile"
+            disabled={sweepInProgress}
+            title={
+              sweepInProgress
+                ? "GitHub PR/CI durumları ve yerel oturumlar taranıyor…"
+                : formatSweepClock(lastSweepAt)
+                  ? `Son GitHub taraması: ${formatSweepClock(lastSweepAt)} — Şimdi yenilemek için tıklayın`
+                  : "GitHub PR/CI durumlarını ve yerel oturumları şimdi yenile"
+            }
+            onClick={() => {
+              setSweepInProgress(true);
+              showToast("ok", "GitHub PR durumları ve yerel çalışma dizinleri taranıyor…");
+              bridge.send({ type: "cases.refresh", includeArchived, liveSweep: true });
+            }}
           >
-            <Icon name="refresh" size={13} />
+            <span className={sweepInProgress ? "spin-icon" : undefined}>
+              <Icon name="refresh" size={13} />
+            </span>
+            <span>
+              {sweepInProgress
+                ? "Taranıyor…"
+                : formatSweepClock(lastSweepAt)
+                  ? `Yenile · ${formatSweepClock(lastSweepAt)}`
+                  : "Yenile"}
+            </span>
           </button>
         </div>
       </header>

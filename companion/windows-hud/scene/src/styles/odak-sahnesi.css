@@ -1626,3 +1626,24 @@ select:focus-visible,
     border-style: dashed;
   }
 }
+
+@keyframes odakSpin360 {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.spin-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  animation: odakSpin360 0.85s linear infinite;
+}
+
+.btn-live-refresh:disabled {
+  opacity: 0.78;
+  cursor: wait;
+}

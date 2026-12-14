@@ -9,6 +9,7 @@ import type {
 import { ALLOWED_INTENT_ACTIONS, canonicalCaseKey } from "../../contracts/types.ts";
 import { ExternalSessionDiscovery } from "../adapters/external-session-discovery.ts";
 import type { LiveMutationAdapter } from "../adapters/live-mutation-adapter.ts";
+import type { ActivePrRef, LiveRadarSweepAdapter } from "../adapters/live-radar-sweep-adapter.ts";
 import { SurfaceDiscoveryAdapter } from "../adapters/surface-discovery-adapter.ts";
 import { ActionArbitrator } from "../domain/action-arbitrator.ts";
 import { WorkCase } from "../domain/work-case.ts";
@@ -32,6 +33,7 @@ const ALLOWED_RPC_METHODS: ReadonlySet<string> = new Set([
   "cases.list",
   "cases.get",
   "cases.importLegacy",
+  "radar.sweep",
   "intent.dispatch",
   "surface.get",
   "surface.analyze",
@@ -51,6 +53,7 @@ export class OdakSahnesiSidecar {
   readonly syncSourceRoot: string | null;
   readonly sessionDiscovery: ExternalSessionDiscovery | null;
   readonly surfaceAdapter: SurfaceDiscoveryAdapter | null;
+  readonly radarSweepAdapter: LiveRadarSweepAdapter | null;
 
   constructor(
     store: WorkCaseStore,
@@ -60,6 +63,7 @@ export class OdakSahnesiSidecar {
       syncSourceRoot?: string | null;
       sessionDiscovery?: ExternalSessionDiscovery | null;
       surfaceAdapter?: SurfaceDiscoveryAdapter | null;
+      radarSweepAdapter?: LiveRadarSweepAdapter | null;
     } = {},
   ) {
     this.store = store;
@@ -68,6 +72,7 @@ export class OdakSahnesiSidecar {
     this.syncSourceRoot = opts.syncSourceRoot ?? null;
     this.sessionDiscovery = opts.sessionDiscovery ?? null;
     this.surfaceAdapter = opts.surfaceAdapter ?? null;
+    this.radarSweepAdapter = opts.radarSweepAdapter ?? null;
   }
 
   private async enrichViews(rawViews: WorkCaseView[]): Promise<WorkCaseView[]> {
@@ -117,9 +122,10 @@ export class OdakSahnesiSidecar {
         const projected: WorkCaseView[] = this.store
           .listCases({ includeArchived })
           .map((c) => this.arbitrator.projectView(c));
-        const [views, aux] = await Promise.all([
+        const [views, aux, lastSweepAt] = await Promise.all([
           this.enrichViews(projected),
           this.readAuxState(),
+          this.radarSweepAdapter ? this.radarSweepAdapter.getLastSweptAt() : Promise.resolve(null),
         ]);
         return {
           jsonrpc: "2.0",
@@ -128,6 +134,61 @@ export class OdakSahnesiSidecar {
             cases: views,
             agentTargets: aux.agentTargets,
             discovery: aux.discovery,
+            lastSweepAt,
+            sweepInProgress: this.radarSweepAdapter?.isSweeping() ?? false,
+          },
+        };
+      }
+
+      if (req.method === "radar.sweep") {
+        if (!this.radarSweepAdapter) {
+          throw Object.assign(new Error("Canlı GitHub tarama adaptörü yapılandırılmamış."), {
+            code: "RADAR_SWEEP_UNAVAILABLE",
+          });
+        }
+        const activePrs: ActivePrRef[] = [];
+        for (const c of this.store.listCases({ includeArchived: false })) {
+          const prNum =
+            c.prFacts.binding?.number ??
+            (c.identity.originKind === "pull_request" ? c.identity.number : null);
+          if (prNum && prNum > 0) {
+            activePrs.push({ repo: c.identity.repo, number: prNum });
+          }
+        }
+
+        const sweepResult = await this.radarSweepAdapter.runLiveSweep(activePrs);
+        this.sessionDiscovery?.invalidateCache();
+        if (this.syncSourceRoot) {
+          await this.store.syncFromLegacyHudRoot(
+            this.syncSourceRoot,
+            sweepResult.terminalPrUpdates,
+          );
+        }
+
+        const includeArchived = Boolean(req.params?.includeArchived);
+        const projected: WorkCaseView[] = this.store
+          .listCases({ includeArchived })
+          .map((c) => this.arbitrator.projectView(c));
+        const [views, aux] = await Promise.all([
+          this.enrichViews(projected),
+          this.readAuxState(),
+        ]);
+
+        return {
+          jsonrpc: "2.0",
+          id,
+          result: {
+            ok: true,
+            sweptAt: sweepResult.sweptAt,
+            durationMs: sweepResult.durationMs,
+            openPrCount: sweepResult.openPrCount,
+            closedOrMergedCount: sweepResult.closedOrMergedCount,
+            warning: sweepResult.warning,
+            cases: views,
+            agentTargets: aux.agentTargets,
+            discovery: aux.discovery,
+            lastSweepAt: sweepResult.sweptAt,
+            sweepInProgress: false,
           },
         };
       }

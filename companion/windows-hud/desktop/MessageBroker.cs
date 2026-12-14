@@ -68,9 +68,12 @@ internal sealed class MessageBroker
     private readonly Action<string> _writeClipboard;
     private readonly Func<(string LayoutMode, double WidthDip, bool Topmost, bool HighContrast)> _readWindowMetrics;
     private readonly Action<int> _onYourTurnCountUpdated;
+    private readonly bool _smokeTest;
 
     private string? _selectedCaseKey;
     private bool _includeArchived;
+    private int _sweepRunningFlag;
+    private string? _lastSweepAt;
 
     public MessageBroker(
         SidecarSupervisor sidecar,
@@ -81,7 +84,8 @@ internal sealed class MessageBroker
         Action minimizeToTray,
         Action<string> writeClipboard,
         Func<(string LayoutMode, double WidthDip, bool Topmost, bool HighContrast)> readWindowMetrics,
-        Action<int> onYourTurnCountUpdated)
+        Action<int> onYourTurnCountUpdated,
+        bool smokeTest = false)
     {
         _sidecar = sidecar;
         _postJsonToScene = postJsonToScene;
@@ -92,6 +96,7 @@ internal sealed class MessageBroker
         _writeClipboard = writeClipboard;
         _readWindowMetrics = readWindowMetrics;
         _onYourTurnCountUpdated = onYourTurnCountUpdated;
+        _smokeTest = smokeTest;
     }
 
     public async Task HandleWebMessageAsync(string sourceUri, string rawJson)
@@ -126,7 +131,11 @@ internal sealed class MessageBroker
                 {
                     _includeArchived = readyIncEl.GetBoolean();
                 }
-                await BroadcastFullStateAsync(resync: false).ConfigureAwait(false);
+                await BroadcastFullStateAsync(resync: !_smokeTest).ConfigureAwait(false);
+                if (!_smokeTest && ShouldAutoSweepOnStartup())
+                {
+                    _ = TriggerRefreshAsync(liveSweep: true, silent: true);
+                }
                 break;
 
             case "cases.refresh":
@@ -135,7 +144,11 @@ internal sealed class MessageBroker
                 {
                     _includeArchived = incEl.GetBoolean();
                 }
-                await BroadcastFullStateAsync(resync: true).ConfigureAwait(false);
+                bool liveSweep = root.TryGetProperty("liveSweep", out JsonElement lsEl) &&
+                    lsEl.ValueKind == JsonValueKind.True;
+                bool silentRefresh = root.TryGetProperty("silent", out JsonElement slEl) &&
+                    slEl.ValueKind == JsonValueKind.True;
+                await TriggerRefreshAsync(liveSweep, silent: silentRefresh).ConfigureAwait(false);
                 break;
 
             case "cases.select":
@@ -196,7 +209,81 @@ internal sealed class MessageBroker
         }
     }
 
-    public async Task BroadcastFullStateAsync(string? lastError = null, bool resync = false)
+    private bool ShouldAutoSweepOnStartup()
+    {
+        if (string.IsNullOrWhiteSpace(_lastSweepAt)) return true;
+        if (!DateTimeOffset.TryParse(_lastSweepAt, out DateTimeOffset lastDt)) return true;
+        return (DateTimeOffset.UtcNow - lastDt).TotalMinutes >= 3.0;
+    }
+
+    public async Task TriggerRefreshAsync(bool liveSweep, bool silent = false)
+    {
+        if (!liveSweep || _smokeTest)
+        {
+            await BroadcastFullStateAsync(resync: true).ConfigureAwait(false);
+            return;
+        }
+
+        if (System.Threading.Interlocked.CompareExchange(ref _sweepRunningFlag, 1, 0) != 0)
+        {
+            await BroadcastFullStateAsync(resync: true).ConfigureAwait(false);
+            return;
+        }
+
+        try
+        {
+            // Phase 1: Instant local worktree/session sync + turn on sweepInProgress spinner in UI
+            await BroadcastFullStateAsync(resync: true, forceSweepSpinner: true).ConfigureAwait(false);
+
+            // Phase 2: Real GitHub + Radar sweep in Node sidecar
+            using JsonDocument rpcDoc = await _sidecar
+                .CallAsync("radar.sweep", new { includeArchived = _includeArchived })
+                .ConfigureAwait(false);
+
+            if (rpcDoc.RootElement.TryGetProperty("error", out JsonElement errEl))
+            {
+                string errMsg = errEl.TryGetProperty("message", out JsonElement m)
+                    ? (m.GetString() ?? "GitHub taraması başarısız oldu.")
+                    : "GitHub taraması başarısız oldu.";
+                await BroadcastFullStateAsync(lastError: errMsg, resync: true, forceSweepSpinner: false)
+                    .ConfigureAwait(false);
+                return;
+            }
+
+            JsonElement resultEl = rpcDoc.RootElement.GetProperty("result");
+            if (resultEl.TryGetProperty("sweptAt", out JsonElement swEl) && swEl.ValueKind == JsonValueKind.String)
+            {
+                _lastSweepAt = swEl.GetString();
+            }
+            int openCount = resultEl.TryGetProperty("openPrCount", out JsonElement ocEl) && ocEl.TryGetInt32(out int oc)
+                ? oc
+                : 0;
+            int closedCount = resultEl.TryGetProperty("closedOrMergedCount", out JsonElement ccEl) && ccEl.TryGetInt32(out int cc)
+                ? cc
+                : 0;
+            string? notice = silent
+                ? null
+                : closedCount > 0
+                    ? $"GitHub güncellendi: {openCount} açık PR, {closedCount} kapanan/birleşen PR arşivlendi."
+                    : $"GitHub ve yerel oturumlar güncellendi ({openCount} açık PR tarandı).";
+
+            PublishStateResultToScene(resultEl, lastError: null, sweepNotice: notice, forceSweepSpinner: false);
+        }
+        catch (Exception ex)
+        {
+            await BroadcastFullStateAsync(lastError: $"Yenileme hatası: {ex.Message}", resync: false, forceSweepSpinner: false)
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            System.Threading.Interlocked.Exchange(ref _sweepRunningFlag, 0);
+        }
+    }
+
+    public async Task BroadcastFullStateAsync(
+        string? lastError = null,
+        bool resync = false,
+        bool? forceSweepSpinner = null)
     {
         try
         {
@@ -212,48 +299,68 @@ internal sealed class MessageBroker
             }
 
             JsonElement resultEl = rpcDoc.RootElement.GetProperty("result");
-            JsonElement casesArray = resultEl.GetProperty("cases");
-            JsonElement agentTargetsEl = resultEl.TryGetProperty("agentTargets", out JsonElement at) ? at : default;
-            JsonElement discoveryEl = resultEl.TryGetProperty("discovery", out JsonElement ds) ? ds : default;
-            int yourTurn = 0;
-            if (casesArray.ValueKind == JsonValueKind.Array)
-            {
-                foreach (JsonElement item in casesArray.EnumerateArray())
-                {
-                    if (item.TryGetProperty("urgency", out JsonElement u) &&
-                        string.Equals(u.GetString(), "your_turn", StringComparison.Ordinal))
-                    {
-                        yourTurn++;
-                    }
-                }
-            }
-            _onYourTurnCountUpdated(yourTurn);
-
-            var metrics = _readWindowMetrics();
-            string envelope = JsonSerializer.Serialize(new
-            {
-                type = "host.state",
-                payload = new
-                {
-                    cases = casesArray,
-                    agentTargets = agentTargetsEl.ValueKind == JsonValueKind.Undefined ? (object?)null : agentTargetsEl,
-                    discovery = discoveryEl.ValueKind == JsonValueKind.Undefined ? (object?)null : discoveryEl,
-                    selectedCaseKey = _selectedCaseKey,
-                    layoutMode = metrics.LayoutMode,
-                    windowWidthDip = metrics.WidthDip,
-                    topmost = metrics.Topmost,
-                    highContrast = metrics.HighContrast,
-                    sidecarHealthy = _sidecar.IsHealthy,
-                    includeArchived = _includeArchived,
-                    lastError,
-                },
-            });
-            _postJsonToScene(envelope);
+            PublishStateResultToScene(resultEl, lastError, sweepNotice: null, forceSweepSpinner);
         }
         catch (Exception ex)
         {
             PostIntentError("SIDECAR_UNAVAILABLE", ex.Message);
         }
+    }
+
+    private void PublishStateResultToScene(
+        JsonElement resultEl,
+        string? lastError,
+        string? sweepNotice,
+        bool? forceSweepSpinner)
+    {
+        JsonElement casesArray = resultEl.GetProperty("cases");
+        JsonElement agentTargetsEl = resultEl.TryGetProperty("agentTargets", out JsonElement at) ? at : default;
+        JsonElement discoveryEl = resultEl.TryGetProperty("discovery", out JsonElement ds) ? ds : default;
+        if (resultEl.TryGetProperty("lastSweepAt", out JsonElement lsEl) && lsEl.ValueKind == JsonValueKind.String)
+        {
+            _lastSweepAt = lsEl.GetString();
+        }
+        bool sidecarSweeping = resultEl.TryGetProperty("sweepInProgress", out JsonElement spEl) &&
+            spEl.ValueKind == JsonValueKind.True;
+        bool sweepInProgress = forceSweepSpinner ?? (_sweepRunningFlag == 1 || sidecarSweeping);
+
+        int yourTurn = 0;
+        if (casesArray.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement item in casesArray.EnumerateArray())
+            {
+                if (item.TryGetProperty("urgency", out JsonElement u) &&
+                    string.Equals(u.GetString(), "your_turn", StringComparison.Ordinal))
+                {
+                    yourTurn++;
+                }
+            }
+        }
+        _onYourTurnCountUpdated(yourTurn);
+
+        var metrics = _readWindowMetrics();
+        string envelope = JsonSerializer.Serialize(new
+        {
+            type = "host.state",
+            payload = new
+            {
+                cases = casesArray,
+                agentTargets = agentTargetsEl.ValueKind == JsonValueKind.Undefined ? (object?)null : agentTargetsEl,
+                discovery = discoveryEl.ValueKind == JsonValueKind.Undefined ? (object?)null : discoveryEl,
+                selectedCaseKey = _selectedCaseKey,
+                layoutMode = metrics.LayoutMode,
+                windowWidthDip = metrics.WidthDip,
+                topmost = metrics.Topmost,
+                highContrast = metrics.HighContrast,
+                sidecarHealthy = _sidecar.IsHealthy,
+                includeArchived = _includeArchived,
+                sweepInProgress,
+                lastSweepAt = _lastSweepAt,
+                sweepNotice,
+                lastError,
+            },
+        });
+        _postJsonToScene(envelope);
     }
 
     public void BroadcastWindowMetrics()
