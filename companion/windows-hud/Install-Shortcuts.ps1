@@ -32,37 +32,36 @@ public static class EnvBroadcastWin32 {
 }
 
 $HudRoot = $PSScriptRoot
-$ExePath = Join-Path $HudRoot "PR-Radar-Notu.exe"
 $BinDir = Join-Path $HudRoot "bin"
-$BinExePath = Join-Path $BinDir "pr-radar.exe"
+$PrRadarExe = Join-Path $BinDir "pr-radar.exe"
+$OdakSahnesiExe = Join-Path $BinDir "odak-sahnesi.exe"
 $IconPath = Join-Path $HudRoot "pr-radar.ico"
 
-$IsTr = ([System.Globalization.CultureInfo]::CurrentUICulture.TwoLetterISOLanguageName.ToLowerInvariant() -eq "tr")
-$ShortcutFileName = if ($IsTr) { "PR Radar Notu.lnk" } else { "PR Review Radar.lnk" }
-$StartMenuDesc = if ($IsTr) { "PR Radar Yapışkan Notu (Ctrl+Alt+R ile aç/gizle)" } else { "PR Review Radar Sticky HUD (Ctrl+Alt+R to toggle)" }
-$StartupDesc = if ($IsTr) { "PR Radar Yapışkan Notu (Sistem Tepsisi)" } else { "PR Review Radar Sticky HUD (System Tray)" }
-
 $StartMenuDir = [Environment]::GetFolderPath("Programs")
-$StartMenuLnk = Join-Path $StartMenuDir $ShortcutFileName
 $StartupDir = [Environment]::GetFolderPath("Startup")
-$StartupLnk = Join-Path $StartupDir $ShortcutFileName
-$AppPathsKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\App Paths\pr-radar.exe"
+$NewShortcutName = "PR Review Radar (Odak Sahnesi).lnk"
+$LegacyShortcutNames = @("PR Radar Notu.lnk", "PR Review Radar.lnk", $NewShortcutName)
+$AppPathKeys = @(
+  "HKCU:\Software\Microsoft\Windows\CurrentVersion\App Paths\pr-radar.exe",
+  "HKCU:\Software\Microsoft\Windows\CurrentVersion\App Paths\odak-sahnesi.exe"
+)
 
 function Normalize-PathEntry([string]$Entry) {
   return $Entry.Trim().TrimEnd('\', '/').ToLowerInvariant()
 }
 
-if ($Uninstall) {
-  foreach ($lnkName in @("PR Radar Notu.lnk", "PR Review Radar.lnk")) {
-    $sm = Join-Path $StartMenuDir $lnkName
-    $su = Join-Path $StartupDir $lnkName
-    if (Test-Path -LiteralPath $sm) { Remove-Item -LiteralPath $sm -Force }
-    if (Test-Path -LiteralPath $su) { Remove-Item -LiteralPath $su -Force }
-  }
-  if (Test-Path -LiteralPath $AppPathsKey) {
-    Remove-Item -LiteralPath $AppPathsKey -Recurse -Force
-  }
+# Always purge legacy shortcuts ("PR Radar Notu.lnk")
+foreach ($lnkName in $LegacyShortcutNames) {
+  $sm = Join-Path $StartMenuDir $lnkName
+  $su = Join-Path $StartupDir $lnkName
+  if (Test-Path -LiteralPath $sm) { Remove-Item -LiteralPath $sm -Force }
+  if (Test-Path -LiteralPath $su) { Remove-Item -LiteralPath $su -Force }
+}
 
+if ($Uninstall) {
+  foreach ($k in $AppPathKeys) {
+    if (Test-Path -LiteralPath $k) { Remove-Item -LiteralPath $k -Recurse -Force }
+  }
   $currentUserPath = [Environment]::GetEnvironmentVariable("Path", "User")
   if ($currentUserPath) {
     $targetNorm = Normalize-PathEntry $BinDir
@@ -73,46 +72,47 @@ if ($Uninstall) {
     [Environment]::SetEnvironmentVariable("Path", ($kept -join ';'), "User")
     [EnvBroadcastWin32]::BroadcastEnvironmentChange()
   }
-
-  Write-Output $(if ($IsTr) { "Kısayollar ve 'pr-radar' komutu kaldırıldı." } else { "Shortcuts and 'pr-radar' command removed." })
+  Write-Output "Odak Sahnesi kisayollari ve pr-radar / odak-sahnesi komutlari kaldirildi."
   exit 0
 }
 
-# 0. Build WinExe launcher automatically if not present
-if (-not (Test-Path -LiteralPath $ExePath) -or -not (Test-Path -LiteralPath $BinExePath)) {
-  & pwsh -NoProfile -File (Join-Path $HudRoot "Build-Launcher.ps1") | Out-Null
-}
-
-# 1. Start Menu shortcut
+# 1. Start Menu shortcut with Ctrl+Alt+R global shortcut
+$StartMenuLnk = Join-Path $StartMenuDir $NewShortcutName
 $wsh = New-Object -ComObject WScript.Shell
 $sc = $wsh.CreateShortcut($StartMenuLnk)
-$sc.TargetPath = $ExePath
+$sc.TargetPath = $PrRadarExe
 $sc.WorkingDirectory = $HudRoot
-$sc.Description = $StartMenuDesc
+$sc.Description = "PR Review Radar · Odak Sahnesi (Win+R -> pr-radar veya odak-sahnesi)"
+$sc.Hotkey = "Ctrl+Alt+R"
 if (Test-Path -LiteralPath $IconPath) {
   $sc.IconLocation = "$IconPath,0"
 }
 $sc.Save()
 
-# 2. Optional Windows Startup shortcut (-StartHidden in System Tray)
 if ($EnableStartup) {
+  $StartupLnk = Join-Path $StartupDir $NewShortcutName
   $scStart = $wsh.CreateShortcut($StartupLnk)
-  $scStart.TargetPath = $ExePath
+  $scStart.TargetPath = $PrRadarExe
   $scStart.Arguments = "-StartHidden"
   $scStart.WorkingDirectory = $HudRoot
-  $scStart.Description = $StartupDesc
+  $scStart.Description = "PR Review Radar · Odak Sahnesi (Sistem Tepsisi)"
   if (Test-Path -LiteralPath $IconPath) {
     $scStart.IconLocation = "$IconPath,0"
   }
   $scStart.Save()
 }
 
-# 3. Instant Win+R registration via HKCU App Paths
-New-Item -Path $AppPathsKey -Force | Out-Null
-Set-ItemProperty -LiteralPath $AppPathsKey -Name "(default)" -Value $BinExePath
-Set-ItemProperty -LiteralPath $AppPathsKey -Name "Path" -Value $HudRoot
+# 2. Win+R App Paths registration for BOTH `pr-radar` and `odak-sahnesi`
+foreach ($pair in @(
+  @{ Key = $AppPathKeys[0]; Exe = $PrRadarExe },
+  @{ Key = $AppPathKeys[1]; Exe = $OdakSahnesiExe }
+)) {
+  New-Item -Path $pair.Key -Force | Out-Null
+  Set-ItemProperty -LiteralPath $pair.Key -Name "(default)" -Value $pair.Exe
+  Set-ItemProperty -LiteralPath $pair.Key -Name "Path" -Value $HudRoot
+}
 
-# 4. User PATH registration for terminals (PowerShell / CMD / VS Code)
+# 3. User PATH registration
 $currentUserPath = [Environment]::GetEnvironmentVariable("Path", "User")
 $entries = if ($currentUserPath) { @($currentUserPath -split ';' | Where-Object { $_ }) } else { @() }
 $targetNorm = Normalize-PathEntry $BinDir
@@ -131,7 +131,7 @@ if (-not $alreadyPresent) {
 
 [pscustomobject]@{
   StartMenuShortcut = (Test-Path -LiteralPath $StartMenuLnk)
-  AppPathsRegistered = (Test-Path -LiteralPath $AppPathsKey)
+  PrRadarAppPath = (Test-Path -LiteralPath $AppPathKeys[0])
+  OdakSahnesiAppPath = (Test-Path -LiteralPath $AppPathKeys[1])
   UserPathAdded = $true
-  StartupEnabled = (Test-Path -LiteralPath $StartupLnk)
 } | ConvertTo-Json -Compress

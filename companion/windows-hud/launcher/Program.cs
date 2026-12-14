@@ -8,24 +8,70 @@ internal static class Program
     [DllImport("user32.dll")]
     private static extern bool AllowSetForegroundWindow(int dwProcessId);
 
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+    private const int SW_RESTORE = 9;
+
     [STAThread]
     private static int Main(string[] args)
     {
+        // If an OdakSahnesiHost window is already visible, bring it to foreground unless --restart is passed
+        bool forceRestart = false;
+        foreach (string a in args)
+        {
+            if (string.Equals(a, "--restart", StringComparison.OrdinalIgnoreCase))
+            {
+                forceRestart = true;
+            }
+        }
+
+        Process[] existing = Process.GetProcessesByName("OdakSahnesiHost");
+        if (!forceRestart && existing.Length > 0)
+        {
+            foreach (Process p in existing)
+            {
+                if (p.MainWindowHandle != IntPtr.Zero)
+                {
+                    AllowSetForegroundWindow(p.Id);
+                    ShowWindow(p.MainWindowHandle, SW_RESTORE);
+                    SetForegroundWindow(p.MainWindowHandle);
+                    return 0;
+                }
+            }
+            // Running hidden in tray: terminate previous instance cleanly so the window opens fresh and visible
+            foreach (Process p in existing)
+            {
+                try { p.Kill(); p.WaitForExit(2000); } catch { }
+            }
+        }
+        else if (forceRestart)
+        {
+            foreach (Process p in existing)
+            {
+                try { p.Kill(); p.WaitForExit(2000); } catch { }
+            }
+        }
+
         string exePath = Environment.ProcessPath ?? AppContext.BaseDirectory;
         string baseDir = File.Exists(exePath)
             ? (Path.GetDirectoryName(exePath) ?? AppContext.BaseDirectory)
             : AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
 
+        // Launcher lives either in <hudRoot> or <hudRoot>\bin
         string hudRoot = baseDir;
-        string scriptPath = Path.Combine(hudRoot, "pr-radar-hud.ps1");
-        if (!File.Exists(scriptPath))
+        string hostExe = Path.Combine(hudRoot, "bin", "odak-sahnesi", "OdakSahnesiHost.exe");
+        if (!File.Exists(hostExe))
         {
             string parentDir = Path.GetFullPath(Path.Combine(baseDir, ".."));
-            string parentScript = Path.Combine(parentDir, "pr-radar-hud.ps1");
-            if (File.Exists(parentScript))
+            string parentHostExe = Path.Combine(parentDir, "bin", "odak-sahnesi", "OdakSahnesiHost.exe");
+            if (File.Exists(parentHostExe))
             {
                 hudRoot = parentDir;
-                scriptPath = parentScript;
+                hostExe = parentHostExe;
             }
             else
             {
@@ -33,31 +79,35 @@ internal static class Program
             }
         }
 
-        string pwsh = FindPwsh();
+        string liveDb = Path.Combine(hudRoot, "state", "odak-sahnesi.sqlite");
         var psi = new ProcessStartInfo
         {
-            FileName = pwsh,
+            FileName = hostExe,
             WorkingDirectory = hudRoot,
             UseShellExecute = false,
-            CreateNoWindow = true,
         };
-        psi.ArgumentList.Add("-NoProfile");
-        psi.ArgumentList.Add("-ExecutionPolicy");
-        psi.ArgumentList.Add("Bypass");
-        psi.ArgumentList.Add("-File");
-        psi.ArgumentList.Add(scriptPath);
+        psi.ArgumentList.Add("--hud-root");
+        psi.ArgumentList.Add(hudRoot);
+        psi.ArgumentList.Add("--db");
+        psi.ArgumentList.Add(liveDb);
+        psi.ArgumentList.Add("--sync-source");
+        psi.ArgumentList.Add(hudRoot);
+        psi.ArgumentList.Add("--no-seed-demo");
+        psi.ArgumentList.Add("--live-mutations");
+        psi.ArgumentList.Add("--robo-available");
+        psi.ArgumentList.Add("false");
+        psi.ArgumentList.Add("--mode");
+        psi.ArgumentList.Add("wide");
+        psi.ArgumentList.Add("--topmost");
+        psi.ArgumentList.Add("true");
 
-        bool waitForExit = false;
         foreach (string arg in args)
         {
-            if (string.Equals(arg, "-Wait", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(arg, "--restart", StringComparison.OrdinalIgnoreCase)) continue;
+            if (string.Equals(arg, "-StartHidden", StringComparison.OrdinalIgnoreCase))
             {
-                waitForExit = true;
+                psi.ArgumentList.Add("--start-in-tray");
                 continue;
-            }
-            if (string.Equals(arg, "-SavePreview", StringComparison.OrdinalIgnoreCase))
-            {
-                waitForExit = true;
             }
             psi.ArgumentList.Add(arg);
         }
@@ -68,26 +118,7 @@ internal static class Program
         {
             return 1;
         }
-
         AllowSetForegroundWindow(proc.Id);
-
-        if (waitForExit)
-        {
-            proc.WaitForExit();
-            return proc.ExitCode;
-        }
-
         return 0;
-    }
-
-    private static string FindPwsh()
-    {
-        string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-        string candidate = Path.Combine(pf, "PowerShell", "7", "pwsh.exe");
-        if (File.Exists(candidate))
-        {
-            return candidate;
-        }
-        return "pwsh.exe";
     }
 }
