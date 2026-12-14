@@ -4,7 +4,7 @@ param(
   [switch]$Toggle,
   [ValidateSet("", "auto", "en", "tr")]
   [string]$Lang = "",
-  [ValidateSet("", "dark", "sticky")]
+  [ValidateSet("", "dark", "light", "sticky")]
   [string]$ForceTheme = "",
   [string]$SavePreview = "",
   [ValidateSet("", "ALL", "P1", "P2", "P34", "CAND")]
@@ -147,178 +147,8 @@ function ConvertFrom-ColorHex([string]$Hex) {
   return [System.Windows.Media.ColorConverter]::ConvertFromString($Hex)
 }
 
-$Palettes = @{
-  dark = @{
-    Name              = "dark"
-    ToggleLabel       = "Sarı Not"
-    CardBg            = "#14171C"
-    CardBorder        = "#334155"
-    HeaderBg          = "#14171C"
-    FooterBg          = "#14171C"
-    InputBg           = "#0F172A"
-    InputBorder       = "#334155"
-    DrawerBg          = "#161D2B"
-    DrawerBorder      = "#2B3A55"
-    TitleFg           = "#E7E9EC"
-    SubFg             = "#A3ABB6"
-    MutedFg           = "#64748B"
-    HoverBtnBg        = "#293246"
-    PinActiveBg       = "#1E3A8A"
-    PinActiveFg       = "#93C5FD"
-    SectionFg         = "#94A3B8"
-    RowBg             = "#1B1F26"
-    RowHoverBg        = "#232D42"
-    RowBorder         = "#2C333E"
-    RowDimBg          = "#151B27"
-    PrNumBg           = "#0F172A"
-    PrNumFg           = "#E2E8F0"
-    PrNumBorder       = "#334155"
-    TileAllBg         = "#1E293B"
-    TileAllBorder     = "#475569"
-    TileAllFg         = "#F1F5F9"
-    TileP1Bg          = "#2C1219"
-    TileP1Border      = "#F43F5E"
-    TileP1Fg          = "#FF6B88"
-    TileP2Bg          = "#0B291E"
-    TileP2Border      = "#10B981"
-    TileP2Fg          = "#34F5A6"
-    TileP34Bg         = "#112240"
-    TileP34Border     = "#38BDF8"
-    TileP34Fg         = "#7DD3FC"
-    TileCandBg        = "#2B1F0A"
-    TileCandBorder    = "#F59E0B"
-    TileCandFg        = "#FCD34D"
-    AccentFail        = "#FF8F87"
-    BadgeFailBg       = "#3F111D"
-    BadgeFailBorder   = "#F43F5E"
-    BadgeFailFg       = "#FF758F"
-    AccentSec         = "#FF2E4C"
-    BadgeSecBg        = "#4A0E19"
-    BadgeSecBorder    = "#FF2E4C"
-    BadgeSecFg        = "#FF8FA3"
-    AccentDirty       = "#FF9F1C"
-    BadgeDirtyBg      = "#3D2408"
-    BadgeDirtyBorder  = "#F59E0B"
-    BadgeDirtyFg      = "#FFD166"
-    AccentReady       = "#10E88A"
-    BadgeReadyBg      = "#093323"
-    BadgeReadyBorder  = "#10B981"
-    BadgeReadyFg      = "#4ADE80"
-    AccentGate        = "#2DD4BF"
-    BadgeGateBg       = "#0C2F2E"
-    BadgeGateBorder   = "#14B8A6"
-    BadgeGateFg       = "#5EEAD4"
-    AccentReview      = "#C084FC"
-    BadgeReviewBg     = "#2D1546"
-    BadgeReviewBorder = "#A855F7"
-    BadgeReviewFg     = "#D8B4FE"
-    AccentWatch       = "#38BDF8"
-    BadgeWatchBg      = "#0F2744"
-    BadgeWatchBorder  = "#0284C7"
-    BadgeWatchFg      = "#7DD3FC"
-    AccentGold        = "#F5C26B"
-    BadgeGoldBg       = "#3D2806"
-    BadgeGoldBorder   = "#F59E0B"
-    BadgeGoldFg       = "#FDE68A"
-    BadgeNewBg        = "#083344"
-    BadgeNewBorder    = "#06B6D4"
-    BadgeNewFg        = "#22D3EE"
-    BadgeDraftBg      = "#1E293B"
-    BadgeDraftBorder  = "#475569"
-    BadgeDraftFg      = "#94A3B8"
-    ActionBtnBg       = "#222831"
-    ActionBtnBorder   = "#3A424E"
-    ActionBtnFg       = "#E7E9EC"
-    PrimaryBtnBg      = "#7FB2FF"
-    PrimaryBtnBorder  = "#7FB2FF"
-    PrimaryBtnFg      = "#101923"
-  }
-  sticky = @{
-    Name              = "sticky"
-    ToggleLabel       = "Koyu Mod"
-    CardBg            = "#FFF9DB"
-    CardBorder        = "#E5C653"
-    HeaderBg          = "#FFE885"
-    FooterBg          = "#FFF3B8"
-    InputBg           = "#FFFDF5"
-    InputBorder       = "#D97706"
-    DrawerBg          = "#FEF9C3"
-    DrawerBorder      = "#CA8A04"
-    TitleFg           = "#1E293B"
-    SubFg             = "#57534E"
-    MutedFg           = "#78716C"
-    HoverBtnBg        = "#FACC15"
-    PinActiveBg       = "#92400E"
-    PinActiveFg       = "#FEF3C7"
-    SectionFg         = "#57534E"
-    RowBg             = "#FFFDF0"
-    RowHoverBg        = "#FEF08A"
-    RowBorder         = "#E7D37F"
-    RowDimBg          = "#FAF3CE"
-    PrNumBg           = "#FEF3C7"
-    PrNumFg           = "#1E293B"
-    PrNumBorder       = "#D97706"
-    TileAllBg         = "#FEF08A"
-    TileAllBorder     = "#CA8A04"
-    TileAllFg         = "#1E293B"
-    TileP1Bg          = "#FFE4E6"
-    TileP1Border      = "#E11D48"
-    TileP1Fg          = "#BE123C"
-    TileP2Bg          = "#D1FAE5"
-    TileP2Border      = "#059669"
-    TileP2Fg          = "#047857"
-    TileP34Bg         = "#DBEAFE"
-    TileP34Border     = "#2563EB"
-    TileP34Fg         = "#1D4ED8"
-    TileCandBg        = "#FFEDD5"
-    TileCandBorder    = "#D97706"
-    TileCandFg        = "#9A3412"
-    AccentFail        = "#E11D48"
-    BadgeFailBg       = "#FFE4E6"
-    BadgeFailBorder   = "#E11D48"
-    BadgeFailFg       = "#9F1239"
-    AccentSec         = "#BE123C"
-    BadgeSecBg        = "#FECDD3"
-    BadgeSecBorder    = "#BE123C"
-    BadgeSecFg        = "#881337"
-    AccentDirty       = "#D97706"
-    BadgeDirtyBg      = "#FFEDD5"
-    BadgeDirtyBorder  = "#EA580C"
-    BadgeDirtyFg      = "#9A3412"
-    AccentReady       = "#059669"
-    BadgeReadyBg      = "#D1FAE5"
-    BadgeReadyBorder  = "#059669"
-    BadgeReadyFg      = "#065F46"
-    AccentGate        = "#0D9488"
-    BadgeGateBg       = "#CCFBF1"
-    BadgeGateBorder   = "#0D9488"
-    BadgeGateFg       = "#115E59"
-    AccentReview      = "#7C3AED"
-    BadgeReviewBg     = "#F3E8FF"
-    BadgeReviewBorder = "#7C3AED"
-    BadgeReviewFg     = "#5B21B6"
-    AccentWatch       = "#2563EB"
-    BadgeWatchBg      = "#DBEAFE"
-    BadgeWatchBorder  = "#2563EB"
-    BadgeWatchFg      = "#1E40AF"
-    AccentGold        = "#D97706"
-    BadgeGoldBg       = "#FEF3C7"
-    BadgeGoldBorder   = "#D97706"
-    BadgeGoldFg       = "#92400E"
-    BadgeNewBg        = "#FEF08A"
-    BadgeNewBorder    = "#CA8A04"
-    BadgeNewFg        = "#854D0E"
-    BadgeDraftBg      = "#F5F5F4"
-    BadgeDraftBorder  = "#A8A29E"
-    BadgeDraftFg      = "#57534E"
-    ActionBtnBg       = "#FDE68A"
-    ActionBtnBorder   = "#D97706"
-    ActionBtnFg       = "#1E293B"
-    PrimaryBtnBg      = "#059669"
-    PrimaryBtnBorder  = "#047857"
-    PrimaryBtnFg      = "#FFFFFF"
-  }
-}
+. "$HudRoot/scripts/relay-appearance.ps1"
+$Palettes = @{}
 
 $Strings = @{
   en = @{
@@ -440,7 +270,7 @@ $Strings = @{
     TrayToggle           = "Show / Hide ({0})"
     TrayRefresh          = "↻ Refresh Now"
     TrayMarkSeen         = "✓ Mark All Seen"
-    TrayTheme            = "🎨 Switch Theme (Dark / Sticky)"
+    TrayTheme            = "🎨 Switch Theme (Dark / Light)"
     TrayAutoRefresh      = "Auto-Refresh (30 min)"
     TrayStartup          = "Launch at Windows Login (in Tray)"
     TrayLangMenu         = "🌐 Language / Dil"
@@ -568,7 +398,7 @@ $Strings = @{
     TrayToggle           = "Göster / Gizle ({0})"
     TrayRefresh          = "↻ Şimdi Yenile"
     TrayMarkSeen         = "✓ Okundu İşaretle"
-    TrayTheme            = "🎨 Tema Değiştir (Koyu / Sarı Not)"
+    TrayTheme            = "🎨 Tema Değiştir (Koyu / Açık)"
     TrayAutoRefresh      = "Otomatik Yenile (30 dk)"
     TrayStartup          = "Windows Açılışında Başlat (Tepside)"
     TrayLangMenu         = "🌐 Dil / Language"
@@ -597,6 +427,7 @@ function Get-LangTable {
 function Read-HudPrefs {
   $defaults = [ordered]@{
     theme       = "dark"
+    statusColors = "standard"
     lang        = "auto"
     topmost     = $true
     autoRefresh = $false
@@ -609,7 +440,8 @@ function Read-HudPrefs {
   if (Test-Path $PrefsPath) {
     try {
       $raw = Get-Content $PrefsPath -Raw -Encoding utf8 | ConvertFrom-Json
-      if ($raw.theme -in @("dark", "sticky")) { $defaults.theme = $raw.theme }
+      if ($raw.theme -eq "sticky") { $defaults.theme = "light" } elseif ($raw.theme -in @("dark","light")) { $defaults.theme = $raw.theme }
+      if ($raw.statusColors -in @("standard","red-green","blue-yellow","mono")) { $defaults.statusColors=$raw.statusColors }
       if ($raw.lang -in @("auto", "en", "tr")) { $defaults.lang = $raw.lang }
       if ($null -ne $raw.topmost) { $defaults.topmost = [bool]$raw.topmost }
       if ($null -ne $raw.autoRefresh) { $defaults.autoRefresh = [bool]$raw.autoRefresh }
@@ -620,8 +452,8 @@ function Read-HudPrefs {
       if ($null -ne $raw.height -and [double]$raw.height -ge 400) { $defaults.height = [double]$raw.height }
     } catch {}
   }
-  if ($ForceTheme -in @("dark", "sticky")) {
-    $defaults.theme = $ForceTheme
+  if ($ForceTheme) {
+    $defaults.theme = if ($ForceTheme -eq "sticky") {"light"} else {$ForceTheme}
   }
   if ($Lang -in @("auto", "en", "tr")) {
     $defaults.lang = $Lang
@@ -634,6 +466,7 @@ function Save-HudPrefs {
   try {
     $payload = [ordered]@{
       theme       = $script:CurrentTheme
+      statusColors = $script:StatusColors
       lang        = $script:LangPref
       topmost     = [bool]$Window.Topmost
       autoRefresh = [bool]$script:AutoRefresh
@@ -733,7 +566,7 @@ function New-BadgePill([string]$Text, [string]$BgHex, [string]$BorderHex, [strin
 [xml]$Xaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="PR Review Radar · 2026.12.08.1"
+        Title="PR Review Radar · 2026.12.10.1"
         Width="456" Height="650" UseLayoutRounding="True" FontFamily="Segoe UI Variable Text, Segoe UI"
         MinWidth="370" MinHeight="400"
         WindowStyle="None"
@@ -742,7 +575,13 @@ function New-BadgePill([string]$Text, [string]$BgHex, [string]$BorderHex, [strin
         ShowInTaskbar="True"
         Topmost="True">
   <Window.Resources>
+    <Style x:Key="RelayFocusStyle">
+      <Setter Property="Control.Template"><Setter.Value><ControlTemplate>
+        <Border BorderThickness="2" BorderBrush="{DynamicResource RelayFocusBrush}" Margin="-2" CornerRadius="6"/>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
     <Style TargetType="Button">
+      <Setter Property="FocusVisualStyle" Value="{StaticResource RelayFocusStyle}"/>
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="Button">
@@ -809,16 +648,7 @@ function New-BadgePill([string]$Text, [string]$BgHex, [string]$BorderHex, [strin
           <RowDefinition Height="36"/>
         </Grid.RowDefinitions>
 
-        <!-- Sticky Top Color Strip -->
-        <Border Grid.Row="0" CornerRadius="13,13,0,0">
-          <Border.Background>
-            <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-              <GradientStop Color="#FF4D6D" Offset="0.0"/>
-              <GradientStop Color="#FF9F1C" Offset="0.48"/>
-              <GradientStop Color="#10E88A" Offset="1.0"/>
-            </LinearGradientBrush>
-          </Border.Background>
-        </Border>
+        <Border x:Name="RelayStrip" Grid.Row="0" CornerRadius="13,13,0,0"/>
 
         <!-- Draggable Sticky Header -->
         <Border x:Name="HeaderBar" Grid.Row="1" Padding="12,0,8,0" Cursor="SizeAll">
@@ -827,11 +657,12 @@ function New-BadgePill([string]$Text, [string]$BgHex, [string]$BorderHex, [strin
               <ColumnDefinition Width="*"/>
               <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" ClipToBounds="True">
               <TextBlock x:Name="HeaderTitle" Text="PR RADAR" FontWeight="ExtraBold" FontSize="12.5" VerticalAlignment="Center"/>
               <TextBlock x:Name="HeaderSub" Text="" FontSize="11" VerticalAlignment="Center"/>
             </StackPanel>
             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+              <Button x:Name="BtnAppearance" Content="◐" Width="26" FontSize="15" Margin="0,0,4,0" BorderThickness="1" Cursor="Hand"/>
               <Button x:Name="BtnNightMode" Padding="7,3" Margin="0,0,4,0" BorderThickness="1" Cursor="Hand"/>
               <Button x:Name="BtnRefresh" Content="↻ Yenile"
                       Padding="8,3" Margin="0,0,4,0" FontSize="11" FontWeight="SemiBold" Cursor="Hand" BorderThickness="1"/>
@@ -1060,11 +891,13 @@ $BtnConfirmStage2     = $Window.FindName("BtnConfirmStage2")
 $CardsStack           = $Window.FindName("CardsStack")
 $FooterBar            = $Window.FindName("FooterBar")
 $BtnMarkSeen          = $Window.FindName("BtnMarkSeen")
+$BtnAppearance        = $Window.FindName("BtnAppearance")
 $BtnTheme             = $Window.FindName("BtnTheme")
 $FooterStatus         = $Window.FindName("FooterStatus")
 $ResizeThumb          = $Window.FindName("ResizeThumb")
 
 $Prefs = Read-HudPrefs
+$script:StatusColors = $Prefs.statusColors
 $script:CurrentTheme = $Prefs.theme
 $script:LangPref = $Prefs.lang
 $script:AutoRefresh = [bool]$Prefs.autoRefresh
@@ -2002,7 +1835,7 @@ function Add-DirectIssueBar($Pal) {
 }
 
 function Reset-HudCardList($Pal) {
-  $entryStyle = @($script:CurrentTheme, (Get-EffectiveLang), $script:ConfigObj.watch.repo, @($script:ConfigObj.repositories)[0]) -join '|'
+  $entryStyle = @($script:CurrentTheme, $script:StatusColors, (Get-EffectiveLang), $script:ConfigObj.watch.repo, @($script:ConfigObj.repositories)[0]) -join '|'
   if ($script:ActiveFilter -eq 'CAND' -and $script:DirectIssueGrid -and $CardsStack.Children.Count -gt 0 -and
       $CardsStack.Children[0] -eq $script:DirectIssueGrid -and $entryStyle -ceq $script:DirectIssueStyle) {
     # Background completions can redraw the cards while the operator is entering another issue.
@@ -2018,7 +1851,10 @@ function Reset-HudCardList($Pal) {
 
 function Update-HudView {
   $L = Get-LangTable
-  $Pal = $Palettes[$script:CurrentTheme]
+  $Pal = Get-RelayPalette $script:CurrentTheme $script:StatusColors
+  $Palettes[$script:CurrentTheme]=$Pal
+  $Window.Resources["RelayFocusBrush"]=ConvertFrom-BrushHex $Pal.Focus
+  $Window.FindName("RelayStrip").Background=ConvertFrom-BrushHex $Pal.PrimaryBtnBg
 
   $OuterCard.Background = ConvertFrom-BrushHex $Pal.CardBg
   $OuterCard.BorderBrush = ConvertFrom-BrushHex $Pal.CardBorder
@@ -2132,7 +1968,10 @@ function Update-HudView {
   $BtnClose.ToolTip = ($L.BtnCloseTip -f $script:HotKeyLabel)
   $BtnMarkSeen.Content = $L.BtnMarkSeen
   $BtnMarkSeen.ToolTip = $L.BtnMarkSeenTip
-  $BtnTheme.ToolTip = $L.BtnThemeTip
+  $appearance=Get-WorkText 'Görünüm' 'Appearance'
+  $BtnTheme.ToolTip=$BtnAppearance.ToolTip=$appearance
+  [Windows.Automation.AutomationProperties]::SetName($BtnAppearance,$appearance)
+  Set-StyledButton $BtnAppearance $Pal.ActionBtnBg $Pal.ActionBtnBorder $Pal.ActionBtnFg
   $ResizeThumb.ToolTip = $L.ResizeTip
 
   Set-StyledButton $BtnRefresh $Pal.ActionBtnBg $Pal.ActionBtnBorder $Pal.ActionBtnFg
@@ -2145,17 +1984,18 @@ function Update-HudView {
   }
   Set-StyledButton $BtnClose "Transparent" "Transparent" $Pal.SubFg
   Set-StyledButton $BtnMarkSeen $Pal.ActionBtnBg $Pal.ActionBtnBorder $Pal.ActionBtnFg
-  $BtnTheme.Content = if ($script:CurrentTheme -eq "dark") { $L.ToggleSticky } else { $L.ToggleDark }
+  $BtnTheme.Content = $appearance
   Set-StyledButton $BtnTheme $Pal.ActionBtnBg $Pal.ActionBtnBorder $Pal.ActionBtnFg
 
   $BtnNightMode.Content = if ($script:NightHome) { 'Radar' } else { Get-WorkText 'İşler' 'Work' }
   Set-StyledButton $BtnNightMode $Pal.ActionBtnBg $Pal.ActionBtnBorder $Pal.ActionBtnFg
   $RadarFocusPanel.Visibility = if ($script:NightHome) {'Collapsed'} else {'Visible'}
   $Window.FindName('KpiGrid').Visibility = $RadarFocusPanel.Visibility
+  $BtnMarkSeen.Visibility=$BtnTheme.Visibility=$RadarFocusPanel.Visibility
   if ($script:NightHome) {
     $CardsStack.Children.Clear()
     $script:DirectIssueGrid=$null
-    $HeaderSub.Text='  ·  '+(Get-WorkText 'İş oturumları' 'Work sessions')
+    $HeaderSub.Text='  /  Relay'
     $BtnRefresh.Content='↻'; $BtnPin.Content=if($Window.Topmost){'◆'}else{'◇'}
     $BtnNightMode.ToolTip=Get-WorkText 'Radar, analiz ve yeni iş başlatma' 'Radar, analysis and new work'
     Add-RoboWorkSection $Pal @($script:ActiveSessions | Where-Object { !(Test-WorkArchived 'local' $_) })
@@ -2801,7 +2641,7 @@ if (-not $SavePreview) {
   $script:MenuTheme = [System.Windows.Forms.ToolStripMenuItem]::new("")
   $script:MenuTheme.Add_Click({
     $Window.Dispatcher.Invoke({
-      $script:CurrentTheme = if ($script:CurrentTheme -eq "dark") { "sticky" } else { "dark" }
+      $script:CurrentTheme = if ($script:CurrentTheme -eq "dark") { "light" } else { "dark" }
       Save-HudPrefs
       Update-HudView
     })
@@ -3217,10 +3057,9 @@ $BtnPin.Add_Click({
   Update-HudView
 })
 
+$BtnAppearance.Add_Click({ Show-RelayAppearance $BtnAppearance })
 $BtnTheme.Add_Click({
-  $script:CurrentTheme = if ($script:CurrentTheme -eq "dark") { "sticky" } else { "dark" }
-  Save-HudPrefs
-  Update-HudView
+  Show-RelayAppearance $BtnTheme
 })
 
 $BtnMarkSeen.Add_Click({
@@ -3251,12 +3090,12 @@ $TileCand.Add_MouseLeftButtonUp({
 
 $Window.Add_SizeChanged({
   param($sender,$evt)
-  if ($script:NightHome -and $script:NightSelected -and (($evt.PreviousSize.Width -ge 900) -ne ($evt.NewSize.Width -ge 900))) { Update-HudView }
+  if ($script:NightHome -and $script:NightSelected -and ((($evt.PreviousSize.Width -ge 900) -ne ($evt.NewSize.Width -ge 900)) -or (($evt.PreviousSize.Width -le 400) -ne ($evt.NewSize.Width -le 400)))) { Update-HudView }
 })
 $Window.Add_KeyDown({
   param($sender, $e)
   if ($script:NightHome -and !$script:PendingStage2Session -and !$script:PendingHandoffCandidate -and $e.OriginalSource -isnot [Windows.Controls.Primitives.TextBoxBase]) {
-    if ($e.Key -eq 'Escape' -and $script:NightSelected) { $e.Handled=$true; Set-NightSelected $script:NightSelected; return }
+    if ($e.Key -eq 'Escape' -and $script:RelayEvidenceKey) { $e.Handled=$true; $script:RelayEvidenceKey=$null; Update-HudView; return }
     if ($e.Key -in @('Up','Down') -and $script:NightVisibleKeys.Count) {
       $i=[array]::IndexOf($script:NightVisibleKeys,$script:NightSelected)
       $step=if ($e.Key -eq 'Down'){1}else{-1}
