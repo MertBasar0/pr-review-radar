@@ -18,14 +18,29 @@ export interface SurfaceIssuePick {
 export interface SurfaceDiscoveryPaneProps {
   discovery: SurfaceDiscoverySnapshot | null;
   busy: boolean;
+  sweepInProgress: boolean;
+  onRefreshDiscovery: () => void;
   onAnalyzeTopic: (topic: string) => void;
   onPickIssueToStart: (pick: SurfaceIssuePick) => void;
   onCloseDiscovery: () => void;
 }
 
+function formatShortClock(iso?: string | null): string | null {
+  if (!iso) return null;
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return null;
+  try {
+    return new Date(ms).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" });
+  } catch {
+    return null;
+  }
+}
+
 export function SurfaceDiscoveryPane({
   discovery,
   busy,
+  sweepInProgress,
+  onRefreshDiscovery,
   onAnalyzeTopic,
   onPickIssueToStart,
   onCloseDiscovery,
@@ -33,6 +48,9 @@ export function SurfaceDiscoveryPane({
   const brief = discovery?.brief ?? null;
   const candidates = discovery?.candidates ?? [];
   const [topicInput, setTopicInput] = useState<string>(brief?.topic ?? "");
+  const verifiedClock = formatShortClock(
+    brief?.verifiedAt ?? discovery?.candidatesCapturedAt ?? brief?.generatedAt ?? null,
+  );
 
   const handleAnalyzeSubmit = (e: Event) => {
     e.preventDefault();
@@ -48,10 +66,21 @@ export function SurfaceDiscoveryPane({
           <span className="ds-signature">
             ◎ Yüzey keşfi · sahiplenmeden önce
             {brief ? ` · ${brief.repo}` : ""}
+            {verifiedClock ? ` · doğrulama ${verifiedClock}` : ""}
           </span>
-          <button type="button" className="ds-btn" onClick={onCloseDiscovery}>
-            Vaka sahnesine dön
-          </button>
+          <div className="ds-hero-tools">
+            <button
+              type="button"
+              className="ds-btn"
+              disabled={sweepInProgress}
+              onClick={onRefreshDiscovery}
+            >
+              {sweepInProgress ? "GitHub doğrulanıyor…" : "Durumları GitHub'dan yenile"}
+            </button>
+            <button type="button" className="ds-btn" onClick={onCloseDiscovery}>
+              Vaka sahnesine dön
+            </button>
+          </div>
         </div>
 
         <h1>Hedef yüzeylerde açık fırsatlar</h1>
@@ -215,6 +244,11 @@ export function SurfaceDiscoveryPane({
                             ? iss.priority
                             : "AÇIK ISSUE"}
                       </span>
+                      {iss.linkedPrOpen ? (
+                        <span className="ds-stamp" data-tone="warn">
+                          AÇIK PR VAR
+                        </span>
+                      ) : null}
                       <span className="ds-label mono">
                         {iss.commentsCount} yorum{iss.author ? ` · @${iss.author}` : ""}
                       </span>

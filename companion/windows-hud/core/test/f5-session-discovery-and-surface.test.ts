@@ -485,3 +485,149 @@ test("F5.4 radar.sweep refreshes PR slices, archives newly merged PRs, and recon
     await fs.rm(tmp, { recursive: true, force: true });
   }
 });
+
+test("F5.5 reconcileIssuesAndDiscoveryState prunes closed issues from surface-brief, watch-report, and active issue_work cases", async () => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "odak-f5-reconcile-"));
+  try {
+    await fs.mkdir(path.join(tmp, "state"), { recursive: true });
+    await fs.writeFile(
+      path.join(tmp, "state", "surface-brief.json"),
+      JSON.stringify({
+        ok: true,
+        topic: "sessions_spawn subagents",
+        title: "sessions_spawn yüzeyi",
+        repo: "openclaw/openclaw",
+        generatedAt: "2026-12-10T00:00:00Z",
+        generatedBy: "openclaw",
+        counts: { mergedPrsSampled: 10, openPrs: 2, openIssues: 2, localMatchedFiles: 12 },
+        statusCommentary: "Test özeti.",
+        contributionOpportunities: [
+          {
+            title: "Kapanmış fırsat",
+            detail: "#206691 çözüldü",
+            refs: ["#206691"],
+          },
+          {
+            title: "Açık fırsat",
+            detail: "#205438 hala açık",
+            refs: ["#206691", "#205438"],
+          },
+        ],
+        openPrs: [
+          { number: 198633, untrustedTitle: "open pr" },
+          { number: 190001, untrustedTitle: "merged pr" },
+        ],
+        openIssues: [
+          {
+            number: 206691,
+            untrustedTitle: "already closed issue",
+            commentsCount: 1,
+            labels: ["P2"],
+          },
+          {
+            number: 205438,
+            untrustedTitle: "still open issue",
+            commentsCount: 2,
+            labels: ["P1"],
+          },
+        ],
+      }),
+      "utf8",
+    );
+
+    await fs.writeFile(
+      path.join(tmp, "state", "watch-report.json"),
+      JSON.stringify({
+        ok: true,
+        capturedAt: "2026-12-10T00:00:00Z",
+        repo: "openclaw/openclaw",
+        activeCandidates: [
+          { number: 216203, untrustedTitle: "closed candidate", priority: "P2" },
+          { number: 222598, untrustedTitle: "open clean candidate", priority: "P2" },
+          { number: 222600, untrustedTitle: "now has linked PR", priority: "P2" },
+        ],
+      }),
+      "utf8",
+    );
+
+    const adapter = new LiveRadarSweepAdapter({ hudRoot: tmp, stateSourceRoot: tmp });
+    const terminalUpdates = new Map<string, "merged" | "closed">();
+    const fakeFacts = new Map([
+      [206691, { number: 206691, typename: "Issue" as const, state: "CLOSED" as const }],
+      [
+        205438,
+        {
+          number: 205438,
+          typename: "Issue" as const,
+          state: "OPEN" as const,
+          title: "still open issue (updated)",
+          commentsCount: 5,
+          labels: ["P1", "clawsweeper:linked-pr-open"],
+        },
+      ],
+      [198633, { number: 198633, typename: "PullRequest" as const, state: "OPEN" as const }],
+      [190001, { number: 190001, typename: "PullRequest" as const, state: "MERGED" as const }],
+      [216203, { number: 216203, typename: "Issue" as const, state: "CLOSED" as const }],
+      [
+        222598,
+        {
+          number: 222598,
+          typename: "Issue" as const,
+          state: "OPEN" as const,
+          labels: ["P2", "clawsweeper:queueable-fix"],
+        },
+      ],
+      [
+        222600,
+        {
+          number: 222600,
+          typename: "Issue" as const,
+          state: "OPEN" as const,
+          labels: ["P2", "clawsweeper:linked-pr-open"],
+        },
+      ],
+    ]);
+
+    await adapter.reconcileIssuesAndDiscoveryState({
+      defaultRepo: "openclaw/openclaw",
+      activeIssues: [
+        { repo: "openclaw/openclaw", number: 206691 },
+        { repo: "openclaw/openclaw", number: 205438 },
+      ],
+      sweptAt: "2026-12-14T20:45:00.000Z",
+      terminalUpdates,
+      injectedFactsByRepo: new Map([["openclaw/openclaw", fakeFacts]]),
+    });
+
+    // 1. Closed active issue #206691 marked terminal "closed", open #205438 untouched
+    assert.equal(terminalUpdates.get("openclaw/openclaw#206691"), "closed");
+    assert.equal(terminalUpdates.has("openclaw/openclaw#205438"), false);
+
+    // 2. SurfaceDiscoveryAdapter now reads pruned & refreshed snapshot
+    const surf = new SurfaceDiscoveryAdapter({ hudRoot: tmp });
+    const snap = await surf.readSnapshot();
+    assert.equal(snap.brief?.verifiedAt, "2026-12-14T20:45:00.000Z");
+    assert.deepEqual(
+      snap.brief?.openIssues.map((i) => i.number),
+      [205438],
+      "Closed issue #206691 must be pruned from brief.openIssues",
+    );
+    assert.equal(snap.brief?.openIssues[0]?.commentsCount, 5);
+    assert.equal(snap.brief?.openIssues[0]?.linkedPrOpen, true);
+    assert.equal(snap.brief?.counts.openIssues, 1);
+    assert.equal(snap.brief?.counts.openPrs, 1);
+    assert.equal(
+      snap.brief?.opportunities.length,
+      1,
+      "Opportunity referencing only closed #206691 must be pruned",
+    );
+    assert.deepEqual(snap.brief?.opportunities[0]?.refs, ["#205438"]);
+    assert.deepEqual(
+      snap.candidates.map((c) => c.number),
+      [222598],
+      "Closed #216203 and linked-PR #222600 candidates must be pruned from activeCandidates",
+    );
+  } finally {
+    await fs.rm(tmp, { recursive: true, force: true });
+  }
+});

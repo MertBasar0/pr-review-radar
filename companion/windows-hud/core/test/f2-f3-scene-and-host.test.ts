@@ -105,6 +105,7 @@ test("F3 live WPF + WebView2 (https://hud.local/) + MessageBroker + Node Sidecar
     wideLayoutAttr: string;
     domThemeAttr: string;
     nativeShellTheme: string;
+    themeMinContrast: Record<string, number>;
     wideWindowWidthDip: number;
     intentRoundTripToast: string;
   };
@@ -129,6 +130,13 @@ test("F3 live WPF + WebView2 (https://hud.local/) + MessageBroker + Node Sidecar
   assert.equal(report.wideLayoutAttr, "wide");
   assert.equal(report.domThemeAttr, "cyberpunk");
   assert.equal(report.nativeShellTheme, "cyberpunk", "WPF native title bar must sync live with Cyberpunk theme");
+  for (const themeId of ["atlas", "atlas-gece", "obsidian", "light", "cyberpunk"]) {
+    const cr = report.themeMinContrast?.[themeId] ?? 0;
+    assert.ok(
+      cr >= 4.5,
+      `Theme "${themeId}" failed WCAG AA contrast gate in WebView2: min ratio was ${cr} (< 4.5)`,
+    );
+  }
   assert.ok(report.wideWindowWidthDip >= 1000, `Expected wide studio >= 1000 DIP, got ${report.wideWindowWidthDip}`);
   assert.match(report.intentRoundTripToast, /Serbest konuşma mesajı/);
 });

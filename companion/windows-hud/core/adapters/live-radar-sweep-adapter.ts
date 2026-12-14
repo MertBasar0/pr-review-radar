@@ -13,6 +13,31 @@ export interface ActivePrRef {
   number: number;
 }
 
+export interface ActiveIssueRef {
+  repo: string;
+  number: number;
+}
+
+export interface LiveGithubNodeFact {
+  number: number;
+  typename: "Issue" | "PullRequest";
+  state: "OPEN" | "CLOSED" | "MERGED";
+  title?: string;
+  updatedAt?: string;
+  commentsCount?: number;
+  labels?: string[];
+  isDraft?: boolean;
+}
+
+const BLOCKED_CANDIDATE_LABELS = new Set([
+  "clawsweeper:no-new-fix-pr",
+  "clawsweeper:linked-pr-open",
+  "clawsweeper:needs-product-decision",
+  "clawsweeper:needs-info",
+  "clawsweeper:needs-security-review",
+  "clawsweeper:needs-live-repro",
+]);
+
 export interface LiveRadarSweepResult {
   ok: boolean;
   sweptAt: string;
@@ -59,12 +84,18 @@ export class LiveRadarSweepAdapter {
   private inFlightSweep: Promise<LiveRadarSweepResult> | null = null;
   private inFlightWatchSweep: Promise<void> | null = null;
   private lastSweptAt: string | null = null;
-  private readonly customRunner?: (activePrs: ActivePrRef[]) => Promise<LiveRadarSweepResult>;
+  private readonly customRunner?: (
+    activePrs: ActivePrRef[],
+    activeIssues: ActiveIssueRef[],
+  ) => Promise<LiveRadarSweepResult>;
 
   constructor(opts: {
     hudRoot: string;
     stateSourceRoot?: string | null;
-    customRunner?: (activePrs: ActivePrRef[]) => Promise<LiveRadarSweepResult>;
+    customRunner?: (
+      activePrs: ActivePrRef[],
+      activeIssues: ActiveIssueRef[],
+    ) => Promise<LiveRadarSweepResult>;
   }) {
     this.hudRoot = path.resolve(opts.hudRoot);
     this.stateRoot = opts.stateSourceRoot ? path.resolve(opts.stateSourceRoot) : this.hudRoot;
@@ -94,13 +125,16 @@ export class LiveRadarSweepAdapter {
     return null;
   }
 
-  async runLiveSweep(activePrs: ActivePrRef[] = []): Promise<LiveRadarSweepResult> {
+  async runLiveSweep(
+    activePrs: ActivePrRef[] = [],
+    activeIssues: ActiveIssueRef[] = [],
+  ): Promise<LiveRadarSweepResult> {
     if (this.inFlightSweep) {
       return await this.inFlightSweep;
     }
     const p = this.customRunner
-      ? this.customRunner(activePrs)
-      : this.executeLiveSweepInternal(activePrs);
+      ? this.customRunner(activePrs, activeIssues)
+      : this.executeLiveSweepInternal(activePrs, activeIssues);
     this.inFlightSweep = p;
     try {
       const res = await p;
@@ -213,8 +247,334 @@ export class LiveRadarSweepAdapter {
     return terminal;
   }
 
+  private async queryLiveIssueOrPrFacts(
+    repo: string,
+    numbers: number[],
+  ): Promise<Map<number, LiveGithubNodeFact | null>> {
+    const out = new Map<number, LiveGithubNodeFact | null>();
+    const match = REPO_SLUG_RE.exec(repo);
+    if (!match || numbers.length === 0) return out;
+    const [, owner, name] = match;
+    const uniqueNums = [...new Set(numbers.filter((n) => Number.isSafeInteger(n) && n > 0))];
+    if (uniqueNums.length === 0) return out;
+
+    for (let offset = 0; offset < uniqueNums.length; offset += 35) {
+      const chunk = uniqueNums.slice(offset, offset + 35);
+      const selections = chunk
+        .map(
+          (num) =>
+            `n${num}: issueOrPullRequest(number: ${num}) { __typename ... on Issue { number state title updatedAt comments { totalCount } labels(first: 20) { nodes { name } } } ... on PullRequest { number state isDraft title updatedAt } }`,
+        )
+        .join(" ");
+      const query = `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${selections} } }`;
+      try {
+        const { stdout } = await execFileAsync(
+          "gh",
+          ["api", "graphql", "-f", `owner=${owner}`, "-f", `name=${name}`, "-f", `query=${query}`],
+          {
+            cwd: this.stateRoot,
+            timeout: 15_000,
+            maxBuffer: 4 * 1024 * 1024,
+            windowsHide: true,
+          },
+        );
+        const parsed = JSON.parse(stdout) as {
+          data?: {
+            repository?: Record<
+              string,
+              {
+                __typename?: string;
+                number?: number;
+                state?: string;
+                title?: string;
+                updatedAt?: string;
+                isDraft?: boolean;
+                comments?: { totalCount?: number };
+                labels?: { nodes?: Array<{ name?: string } | null> };
+              } | null
+            >;
+          };
+        };
+        const repoNode = parsed?.data?.repository ?? {};
+        for (const num of chunk) {
+          const node = repoNode[`n${num}`];
+          if (!node || typeof node.number !== "number") {
+            out.set(num, null);
+            continue;
+          }
+          const st = String(node.state ?? "").toUpperCase();
+          const normState: "OPEN" | "CLOSED" | "MERGED" =
+            st === "MERGED" ? "MERGED" : st === "CLOSED" ? "CLOSED" : "OPEN";
+          const labels = (node.labels?.nodes ?? [])
+            .map((l) => (typeof l?.name === "string" ? l.name.trim() : ""))
+            .filter(Boolean);
+          out.set(num, {
+            number: node.number,
+            typename: node.__typename === "PullRequest" ? "PullRequest" : "Issue",
+            state: normState,
+            ...(typeof node.title === "string" ? { title: node.title } : {}),
+            ...(typeof node.updatedAt === "string" ? { updatedAt: node.updatedAt } : {}),
+            ...(typeof node.comments?.totalCount === "number"
+              ? { commentsCount: node.comments.totalCount }
+              : {}),
+            ...(labels.length > 0 ? { labels } : {}),
+            ...(typeof node.isDraft === "boolean" ? { isDraft: node.isDraft } : {}),
+          });
+        }
+      } catch {
+        // Non-fatal if offline or GraphQL rate-limited.
+      }
+    }
+
+    return out;
+  }
+
+  /**
+   * Deterministic pruning & live update of `surface-brief.json` and `watch-report.json`
+   * against fresh GitHub `issueOrPullRequest` facts so closed issues immediately vanish
+   * from Yüzey Keşfi (`openIssues`, `contributionOpportunities`, `openPrs`, `activeCandidates`).
+   */
+  async reconcileIssuesAndDiscoveryState(opts: {
+    defaultRepo: string;
+    activeIssues: ActiveIssueRef[];
+    sweptAt: string;
+    terminalUpdates: Map<string, "merged" | "closed">;
+    injectedFactsByRepo?: ReadonlyMap<string, ReadonlyMap<number, LiveGithubNodeFact | null>>;
+  }): Promise<void> {
+    const stateDir = path.join(this.stateRoot, "state");
+    const briefPath = path.join(stateDir, "surface-brief.json");
+    const reportPath = path.join(stateDir, "watch-report.json");
+
+    const [briefRaw, reportRaw] = await Promise.all([
+      readJsonSafe<Record<string, unknown>>(briefPath),
+      readJsonSafe<Record<string, unknown>>(reportPath),
+    ]);
+
+    const numsByRepo = new Map<string, Set<number>>();
+    const addNum = (repoRaw: string, numRaw: unknown) => {
+      const repo = repoRaw.trim().toLowerCase();
+      const num = Number(numRaw);
+      if (!REPO_SLUG_RE.test(repo) || !Number.isSafeInteger(num) || num <= 0) return;
+      let set = numsByRepo.get(repo);
+      if (!set) {
+        set = new Set<number>();
+        numsByRepo.set(repo, set);
+      }
+      set.add(num);
+    };
+
+    for (const iss of opts.activeIssues) {
+      addNum(iss.repo, iss.number);
+    }
+
+    const briefRepo =
+      (typeof briefRaw?.repo === "string" && REPO_SLUG_RE.test(briefRaw.repo.trim())
+        ? briefRaw.repo.trim()
+        : opts.defaultRepo
+      ).toLowerCase();
+
+    if (briefRaw && typeof briefRaw === "object") {
+      for (const item of Array.isArray(briefRaw.openIssues) ? briefRaw.openIssues : []) {
+        addNum(briefRepo, (item as { number?: unknown })?.number);
+      }
+      for (const item of Array.isArray(briefRaw.openPrs) ? briefRaw.openPrs : []) {
+        addNum(briefRepo, (item as { number?: unknown })?.number);
+      }
+      for (const opp of Array.isArray(briefRaw.contributionOpportunities)
+        ? briefRaw.contributionOpportunities
+        : []) {
+        const refs = Array.isArray((opp as { refs?: unknown })?.refs)
+          ? ((opp as { refs: unknown[] }).refs ?? [])
+          : [];
+        for (const r of refs) {
+          const m = /#?(\d{2,7})\b/.exec(String(r ?? ""));
+          if (m?.[1]) addNum(briefRepo, Number(m[1]));
+        }
+      }
+    }
+
+    const reportRepo =
+      (typeof reportRaw?.repo === "string" && REPO_SLUG_RE.test(reportRaw.repo.trim())
+        ? reportRaw.repo.trim()
+        : opts.defaultRepo
+      ).toLowerCase();
+
+    if (reportRaw && typeof reportRaw === "object") {
+      for (const cand of Array.isArray(reportRaw.activeCandidates)
+        ? reportRaw.activeCandidates
+        : []) {
+        const cRepo =
+          typeof (cand as { repo?: unknown })?.repo === "string"
+            ? String((cand as { repo: string }).repo)
+            : reportRepo;
+        addNum(cRepo, (cand as { number?: unknown })?.number);
+      }
+    }
+
+    const factsByRepo = new Map<string, ReadonlyMap<number, LiveGithubNodeFact | null>>();
+    for (const [repo, set] of numsByRepo) {
+      const injected = opts.injectedFactsByRepo?.get(repo);
+      if (injected) {
+        factsByRepo.set(repo, injected);
+      } else {
+        factsByRepo.set(repo, await this.queryLiveIssueOrPrFacts(repo, [...set]));
+      }
+    }
+
+    // 1. Archive active SQLite `issue_work` cases whose GitHub issue is CLOSED / MERGED
+    for (const iss of opts.activeIssues) {
+      const repo = iss.repo.trim().toLowerCase();
+      const repoFacts = factsByRepo.get(repo);
+      if (!repoFacts || !repoFacts.has(iss.number)) continue;
+      const fact = repoFacts.get(iss.number);
+      if (!fact || fact.state === "CLOSED") {
+        opts.terminalUpdates.set(canonicalCaseKey(repo, iss.number), "closed");
+      } else if (fact.state === "MERGED") {
+        opts.terminalUpdates.set(canonicalCaseKey(repo, iss.number), "merged");
+      }
+    }
+
+    // 2. Prune closed items and refresh live labels/comments in `state/surface-brief.json`
+    const briefFacts = factsByRepo.get(briefRepo);
+    if (briefRaw && typeof briefRaw === "object" && briefFacts && briefFacts.size > 0) {
+      const prevOpenIssues = Array.isArray(briefRaw.openIssues) ? briefRaw.openIssues : [];
+      const nextOpenIssues: Record<string, unknown>[] = [];
+      for (const raw of prevOpenIssues) {
+        if (!raw || typeof raw !== "object") continue;
+        const item = { ...(raw as Record<string, unknown>) };
+        const num = Number(item.number ?? 0);
+        if (briefFacts.has(num)) {
+          const fact = briefFacts.get(num);
+          if (!fact || fact.state !== "OPEN") {
+            continue;
+          }
+          if (fact.title) item.untrustedTitle = fact.title;
+          if (fact.updatedAt) item.updatedAt = fact.updatedAt;
+          if (typeof fact.commentsCount === "number") item.commentsCount = fact.commentsCount;
+          if (fact.labels) item.labels = fact.labels;
+          item.state = "OPEN";
+        }
+        nextOpenIssues.push(item);
+      }
+
+      const prevOpenPrs = Array.isArray(briefRaw.openPrs) ? briefRaw.openPrs : [];
+      const nextOpenPrs: Record<string, unknown>[] = [];
+      for (const raw of prevOpenPrs) {
+        if (!raw || typeof raw !== "object") continue;
+        const item = { ...(raw as Record<string, unknown>) };
+        const num = Number(item.number ?? 0);
+        if (briefFacts.has(num)) {
+          const fact = briefFacts.get(num);
+          if (!fact || fact.state !== "OPEN") {
+            continue;
+          }
+          if (fact.title) item.untrustedTitle = fact.title;
+          if (fact.updatedAt) item.updatedAt = fact.updatedAt;
+          if (typeof fact.isDraft === "boolean") item.isDraft = fact.isDraft;
+        }
+        nextOpenPrs.push(item);
+      }
+
+      const prevOpps = Array.isArray(briefRaw.contributionOpportunities)
+        ? briefRaw.contributionOpportunities
+        : [];
+      const nextOpps: Record<string, unknown>[] = [];
+      for (const raw of prevOpps) {
+        if (!raw || typeof raw !== "object") continue;
+        const opp = { ...(raw as Record<string, unknown>) };
+        const rawRefs = Array.isArray(opp.refs) ? opp.refs.map((r) => String(r ?? "")) : [];
+        if (rawRefs.length === 0) {
+          nextOpps.push(opp);
+          continue;
+        }
+        const survivingRefs: string[] = [];
+        let hadKnownNumericRef = false;
+        for (const ref of rawRefs) {
+          const m = /#?(\d{2,7})\b/.exec(ref);
+          if (!m?.[1]) {
+            survivingRefs.push(ref);
+            continue;
+          }
+          const num = Number(m[1]);
+          if (!briefFacts.has(num)) {
+            survivingRefs.push(ref);
+            continue;
+          }
+          hadKnownNumericRef = true;
+          const fact = briefFacts.get(num);
+          if (fact && fact.state === "OPEN") {
+            survivingRefs.push(ref);
+          }
+        }
+        if (hadKnownNumericRef && survivingRefs.length === 0) {
+          continue;
+        }
+        opp.refs = survivingRefs;
+        nextOpps.push(opp);
+      }
+
+      const prevCounts =
+        briefRaw.counts && typeof briefRaw.counts === "object"
+          ? (briefRaw.counts as Record<string, unknown>)
+          : {};
+      const updatedBrief = {
+        ...briefRaw,
+        verifiedAt: opts.sweptAt,
+        counts: {
+          ...prevCounts,
+          openPrs: nextOpenPrs.length,
+          openIssues: nextOpenIssues.length,
+        },
+        openPrs: nextOpenPrs,
+        openIssues: nextOpenIssues,
+        contributionOpportunities: nextOpps,
+      };
+      await writeJsonAtomic(briefPath, updatedBrief);
+    }
+
+    // 3. Synchronously prune closed or newly blocked-label candidates from `state/watch-report.json`
+    if (reportRaw && typeof reportRaw === "object" && Array.isArray(reportRaw.activeCandidates)) {
+      let changed = false;
+      const nextCandidates: Record<string, unknown>[] = [];
+      for (const raw of reportRaw.activeCandidates) {
+        if (!raw || typeof raw !== "object") continue;
+        const cand = { ...(raw as Record<string, unknown>) };
+        const cRepo = (
+          typeof cand.repo === "string" && REPO_SLUG_RE.test(cand.repo.trim())
+            ? cand.repo.trim()
+            : reportRepo
+        ).toLowerCase();
+        const num = Number(cand.number ?? 0);
+        const repoFacts = factsByRepo.get(cRepo);
+        if (repoFacts && repoFacts.has(num)) {
+          const fact = repoFacts.get(num);
+          if (!fact || fact.state !== "OPEN") {
+            changed = true;
+            continue;
+          }
+          const liveLabels = fact.labels ?? [];
+          if (liveLabels.some((l) => BLOCKED_CANDIDATE_LABELS.has(l.toLowerCase()))) {
+            changed = true;
+            continue;
+          }
+          if (fact.title) cand.untrustedTitle = fact.title;
+          if (liveLabels.length > 0) cand.labels = liveLabels;
+        }
+        nextCandidates.push(cand);
+      }
+      if (changed || reportRaw.capturedAt !== opts.sweptAt) {
+        await writeJsonAtomic(reportPath, {
+          ...reportRaw,
+          capturedAt: opts.sweptAt,
+          activeCandidates: nextCandidates,
+        });
+      }
+    }
+  }
+
   private async executeLiveSweepInternal(
     activePrs: ActivePrRef[],
+    activeIssues: ActiveIssueRef[] = [],
   ): Promise<LiveRadarSweepResult> {
     const t0 = Date.now();
     const stateDir = path.join(this.stateRoot, "state");
@@ -444,7 +804,21 @@ export class LiveRadarSweepAdapter {
       this.inFlightWatchSweep = watchPromise;
     }
 
+    if (this.inFlightWatchSweep) {
+      await Promise.race([
+        this.inFlightWatchSweep,
+        new Promise<void>((resolve) => setTimeout(resolve, 8_000)),
+      ]);
+    }
+
     const sweptAt = new Date().toISOString();
+    await this.reconcileIssuesAndDiscoveryState({
+      defaultRepo: repositories[0] ?? "openclaw/openclaw",
+      activeIssues,
+      sweptAt,
+      terminalUpdates: terminalPrUpdates,
+    });
+
     return {
       ok: true,
       sweptAt,

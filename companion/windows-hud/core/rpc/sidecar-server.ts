@@ -9,7 +9,11 @@ import type {
 import { ALLOWED_INTENT_ACTIONS, canonicalCaseKey } from "../../contracts/types.ts";
 import { ExternalSessionDiscovery } from "../adapters/external-session-discovery.ts";
 import type { LiveMutationAdapter } from "../adapters/live-mutation-adapter.ts";
-import type { ActivePrRef, LiveRadarSweepAdapter } from "../adapters/live-radar-sweep-adapter.ts";
+import type {
+  ActiveIssueRef,
+  ActivePrRef,
+  LiveRadarSweepAdapter,
+} from "../adapters/live-radar-sweep-adapter.ts";
 import { SurfaceDiscoveryAdapter } from "../adapters/surface-discovery-adapter.ts";
 import { ActionArbitrator } from "../domain/action-arbitrator.ts";
 import { WorkCase } from "../domain/work-case.ts";
@@ -147,16 +151,19 @@ export class OdakSahnesiSidecar {
           });
         }
         const activePrs: ActivePrRef[] = [];
+        const activeIssues: ActiveIssueRef[] = [];
         for (const c of this.store.listCases({ includeArchived: false })) {
           const prNum =
             c.prFacts.binding?.number ??
             (c.identity.originKind === "pull_request" ? c.identity.number : null);
           if (prNum && prNum > 0) {
             activePrs.push({ repo: c.identity.repo, number: prNum });
+          } else if (c.identity.originKind === "issue" && c.identity.number > 0) {
+            activeIssues.push({ repo: c.identity.repo, number: c.identity.number });
           }
         }
 
-        const sweepResult = await this.radarSweepAdapter.runLiveSweep(activePrs);
+        const sweepResult = await this.radarSweepAdapter.runLiveSweep(activePrs, activeIssues);
         this.sessionDiscovery?.invalidateCache();
         if (this.syncSourceRoot) {
           await this.store.syncFromLegacyHudRoot(

@@ -27,10 +27,13 @@ export function computeCaseVerdict(
     };
   }
   if (pr.state === "closed") {
+    const isPr = Boolean(pr.binding) || work.identity.originKind === "pull_request";
     return {
       stamp: "KAPANDI",
       tone: "run",
-      sentence: "PR kapatıldı — kayıtlar salt-okunur arşive taşınabilir.",
+      sentence: isPr
+        ? "PR kapatıldı — kayıtlar salt-okunur arşive taşınabilir."
+        : "Issue GitHub üzerinde kapatıldı — vaka arşive taşındı.",
     };
   }
 

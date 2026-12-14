@@ -118,6 +118,8 @@ export class SurfaceDiscoveryAdapter {
         const num = asNum(iss?.number);
         const title = asStr(iss?.untrustedTitle) ?? asStr(iss?.title);
         if (!iss || !num || !title) continue;
+        const explicitState = asStr(iss.state);
+        if (explicitState && explicitState.toUpperCase() !== "OPEN") continue;
         const labels = (Array.isArray(iss.labels) ? iss.labels : [])
           .map((l) => asStr(l))
           .filter((l): l is string => Boolean(l));
@@ -125,6 +127,7 @@ export class SurfaceDiscoveryAdapter {
         const ratingLabel = labels.find((l) => l.startsWith("issue-rating:")) ?? null;
         const rating = ratingLabel ? ratingLabel.replace(/^issue-rating:\s*/i, "").trim() : null;
         const noNewFixPr = labels.some((l) => l.toLowerCase() === "clawsweeper:no-new-fix-pr");
+        const linkedPrOpen = labels.some((l) => l.toLowerCase() === "clawsweeper:linked-pr-open");
         openIssues.push({
           number: num,
           title,
@@ -134,6 +137,7 @@ export class SurfaceDiscoveryAdapter {
           priority,
           rating,
           noNewFixPr,
+          linkedPrOpen,
           updatedAt: asStr(iss.updatedAt),
           url: asStr(iss.url) ?? `https://github.com/${repo}/issues/${num}`,
         });
@@ -153,16 +157,18 @@ export class SurfaceDiscoveryAdapter {
         });
       }
 
+      const generatedAt = asStr(briefObj.generatedAt) ?? new Date().toISOString();
       brief = {
         topic: asStr(briefObj.topic) ?? "",
         title: asStr(briefObj.title) ?? asStr(briefObj.topic) ?? "Odak Yüzeyi",
         repo,
-        generatedAt: asStr(briefObj.generatedAt) ?? new Date().toISOString(),
+        generatedAt,
+        verifiedAt: asStr(briefObj.verifiedAt) ?? generatedAt,
         generatedBy: asStr(briefObj.generatedBy) ?? "openclaw",
         counts: {
           mergedPrsSampled: asNum(countsObj?.mergedPrsSampled) ?? 0,
           openPrs: asNum(countsObj?.openPrs) ?? 0,
-          openIssues: asNum(countsObj?.openIssues) ?? openIssues.length,
+          openIssues: openIssues.length,
           localMatchedFiles: asNum(countsObj?.localMatchedFiles) ?? 0,
         },
         statusCommentary: asStr(briefObj.statusCommentary) ?? "",
@@ -184,6 +190,8 @@ export class SurfaceDiscoveryAdapter {
       const num = asNum(c?.number);
       const title = asStr(c?.untrustedTitle) ?? asStr(c?.title);
       if (!c || !num || !title) continue;
+      const explicitState = asStr(c.state);
+      if (explicitState && explicitState.toUpperCase() !== "OPEN") continue;
       const repo = asStr(c.repo) ?? asStr(reportObj?.repo) ?? defaultRepo;
       candidates.push({
         number: num,
@@ -205,6 +213,7 @@ export class SurfaceDiscoveryAdapter {
     return {
       brief,
       candidates,
+      candidatesCapturedAt: asStr(reportObj?.capturedAt),
       analysisRunning: this.analysisRunning,
       analysisTopic: this.analysisTopic,
       analysisError: this.analysisError,

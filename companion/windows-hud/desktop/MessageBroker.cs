@@ -264,8 +264,8 @@ internal sealed class MessageBroker
             string? notice = silent
                 ? null
                 : closedCount > 0
-                    ? $"GitHub güncellendi: {openCount} açık PR, {closedCount} kapanan/birleşen PR arşivlendi."
-                    : $"GitHub ve yerel oturumlar güncellendi ({openCount} açık PR tarandı).";
+                    ? $"GitHub güncellendi: {openCount} açık PR, {closedCount} kapanan/birleşen kayıt arşivlendi."
+                    : $"GitHub, Yüzey Keşfi ve yerel oturumlar güncellendi ({openCount} açık PR tarandı).";
 
             PublishStateResultToScene(resultEl, lastError: null, sweepNotice: notice, forceSweepSpinner: false);
         }

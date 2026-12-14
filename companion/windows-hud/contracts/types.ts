@@ -357,6 +357,7 @@ export interface SurfaceOpenIssueView {
   priority: string | null;
   rating: string | null;
   noNewFixPr: boolean;
+  linkedPrOpen?: boolean;
   updatedAt: string | null;
   url: string;
 }
@@ -379,6 +380,7 @@ export interface SurfaceDiscoverySnapshot {
     title: string;
     repo: string;
     generatedAt: string;
+    verifiedAt?: string | null;
     generatedBy: string;
     counts: {
       mergedPrsSampled: number;
@@ -393,6 +395,7 @@ export interface SurfaceDiscoverySnapshot {
     activeDevelopers: Array<{ handle: string; stats: string; roleSummary: string }>;
   } | null;
   candidates: CandidateIssueView[];
+  candidatesCapturedAt?: string | null;
   analysisRunning: boolean;
   analysisTopic: string | null;
   analysisError: string | null;

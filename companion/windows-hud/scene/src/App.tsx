@@ -209,8 +209,17 @@ export function App(): JSX.Element {
     } catch {
       // Ignore storage restriction.
     }
+    if (typeof document !== "undefined") {
+      document.documentElement.setAttribute("data-theme", theme);
+    }
     bridge.send({ type: "window.setTheme", theme });
   }, [theme, bridge]);
+
+  useEffect(() => {
+    if (typeof document !== "undefined") {
+      document.documentElement.setAttribute("data-palette", palette);
+    }
+  }, [palette]);
 
   useEffect(() => {
     if (!actionsMenuOpen) return;
@@ -847,6 +856,12 @@ export function App(): JSX.Element {
           <SurfaceDiscoveryPane
             discovery={discovery}
             busy={visualBusy}
+            sweepInProgress={sweepInProgress}
+            onRefreshDiscovery={() => {
+              setSweepInProgress(true);
+              showToast("ok", "Açık issue ve PR durumları GitHub üzerinden yeniden doğrulanıyor…");
+              bridge.send({ type: "cases.refresh", includeArchived, liveSweep: true });
+            }}
             onCloseDiscovery={() => setDiscoveryOpen(false)}
             onAnalyzeTopic={(topic) => {
               bridge.send({ type: "surface.analyze", topic, agent: "auto" });

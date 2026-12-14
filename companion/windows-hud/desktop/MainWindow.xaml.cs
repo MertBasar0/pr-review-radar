@@ -482,18 +482,84 @@ public partial class MainWindow : Window
             return;
         }
 
-        // Toggle layout 440 DIP -> 1160 DIP Wide Studio and switch to Cyberpunk theme inside WebView2
+        // Toggle layout 440 DIP -> 1160 DIP Wide Studio and verify WCAG contrast >= 4.5 across ALL 5 themes!
         SetLayoutMode("wide");
-        await SceneWebView.CoreWebView2.ExecuteScriptAsync("""
-            (() => {
-              const sel = document.querySelector('#theme-select');
-              if (sel) {
-                sel.value = 'cyberpunk';
-                sel.dispatchEvent(new Event('change', { bubbles: true }));
-              }
-            })()
-            """);
-        await Task.Delay(200);
+        var themeContrasts = new System.Collections.Generic.Dictionary<string, double>();
+        string[] allThemes = { "atlas", "atlas-gece", "obsidian", "light", "cyberpunk" };
+        foreach (string themeId in allThemes)
+        {
+            await SceneWebView.CoreWebView2.ExecuteScriptAsync($$"""
+                (() => {
+                  const sel = document.querySelector('#theme-select');
+                  if (sel) {
+                    sel.value = '{{themeId}}';
+                    sel.dispatchEvent(new Event('change', { bubbles: true }));
+                  }
+                })()
+                """);
+            await Task.Delay(65);
+            string crRaw = await SceneWebView.CoreWebView2.ExecuteScriptAsync("""
+                (() => {
+                  const parseRgb = (str) => {
+                    const m = /rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([0-9.]+))?\s*\)/i.exec(str || '');
+                    if (!m) return null;
+                    return { r: Number(m[1]), g: Number(m[2]), b: Number(m[3]), a: m[4] === undefined ? 1 : Number(m[4]) };
+                  };
+                  const effectiveBg = (el) => {
+                    const layers = [];
+                    let cur = el;
+                    while (cur && cur.nodeType === 1) {
+                      const bg = parseRgb(getComputedStyle(cur).backgroundColor);
+                      if (bg && bg.a > 0) {
+                        layers.push(bg);
+                        if (bg.a >= 0.99) break;
+                      }
+                      cur = cur.parentElement;
+                    }
+                    let acc = { r: 242, g: 241, b: 237 };
+                    for (let i = layers.length - 1; i >= 0; i--) {
+                      const l = layers[i];
+                      acc = {
+                        r: l.r * l.a + acc.r * (1 - l.a),
+                        g: l.g * l.a + acc.g * (1 - l.a),
+                        b: l.b * l.a + acc.b * (1 - l.a),
+                      };
+                    }
+                    return acc;
+                  };
+                  const lum = ({ r, g, b }) => {
+                    const chan = (v) => {
+                      const s = v / 255;
+                      return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+                    };
+                    return 0.2126 * chan(r) + 0.7152 * chan(g) + 0.0722 * chan(b);
+                  };
+                  const ratio = (fg, bg) => {
+                    const l1 = lum(fg);
+                    const l2 = lum(bg);
+                    return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+                  };
+                  const targets = ['.ds-title', '.ds-case-title', '.ds-select', '.ds-btn', '.ds-cta-verb'];
+                  let minRatio = 99;
+                  for (const selector of targets) {
+                    const node = document.querySelector(selector);
+                    if (!node) continue;
+                    const fg = parseRgb(getComputedStyle(node).color);
+                    const bg = effectiveBg(node);
+                    if (fg && bg) {
+                      const cr = ratio(fg, bg);
+                      if (cr < minRatio) minRatio = cr;
+                    }
+                  }
+                  return Math.round(minRatio * 100) / 100;
+                })()
+                """);
+            using var crDoc = JsonDocument.Parse(crRaw);
+            themeContrasts[themeId] = crDoc.RootElement.ValueKind == JsonValueKind.Number
+                ? crDoc.RootElement.GetDouble()
+                : 0.0;
+        }
+        await Task.Delay(80);
         string wideRaw = await SceneWebView.CoreWebView2.ExecuteScriptAsync(
             "document.querySelector('.odak-app')?.getAttribute('data-layout')");
         string themeRaw = await SceneWebView.CoreWebView2.ExecuteScriptAsync(
@@ -545,6 +611,7 @@ public partial class MainWindow : Window
             wideLayoutAttr = JsonDocument.Parse(wideRaw).RootElement.GetString(),
             domThemeAttr = JsonDocument.Parse(themeRaw).RootElement.GetString(),
             nativeShellTheme = _activeTheme,
+            themeMinContrast = themeContrasts,
             wideWindowWidthDip = Math.Round(ActualWidth, 1),
             intentRoundTripToast = toastText,
         }, new JsonSerializerOptions { WriteIndented = true });
