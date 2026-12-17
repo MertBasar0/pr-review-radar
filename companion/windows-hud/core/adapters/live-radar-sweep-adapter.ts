@@ -268,7 +268,7 @@ export class LiveRadarSweepAdapter {
       const selections = chunk
         .map(
           (num) =>
-            `n${num}: issueOrPullRequest(number: ${num}) { __typename ... on Issue { number state title updatedAt assignees(first: 5) { nodes { login } } comments(last: 10) { totalCount nodes { author { login } body } } labels(first: 20) { nodes { name } } timelineItems(last: 15, itemTypes: [CROSS_REFERENCED_EVENT, CONNECTED_EVENT]) { nodes { ... on CrossReferencedEvent { source { __typename ... on PullRequest { number state author { login } } } } ... on ConnectedEvent { subject { __typename ... on PullRequest { number state author { login } } } } } } } ... on PullRequest { number state isDraft title updatedAt } }`,
+            `n${num}: issueOrPullRequest(number: ${num}) { __typename ... on Issue { number state title updatedAt assignees(first: 5) { nodes { login } } comments(last: 10) { totalCount nodes { author { login } body createdAt } } labels(first: 20) { nodes { name } } timelineItems(last: 15, itemTypes: [CROSS_REFERENCED_EVENT, CONNECTED_EVENT]) { nodes { ... on CrossReferencedEvent { source { __typename ... on PullRequest { number state author { login } } } } ... on ConnectedEvent { subject { __typename ... on PullRequest { number state author { login } } } } } } } ... on PullRequest { number state isDraft title updatedAt } }`,
         )
         .join(" ");
       const query = `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${selections} } }`;
@@ -297,7 +297,7 @@ export class LiveRadarSweepAdapter {
                 assignees?: { nodes?: Array<{ login?: string } | null> };
                 comments?: {
                   totalCount?: number;
-                  nodes?: Array<{ author?: { login?: string }; body?: string } | null>;
+                  nodes?: Array<{ author?: { login?: string }; body?: string; createdAt?: string } | null>;
                 };
                 labels?: { nodes?: Array<{ name?: string } | null> };
                 timelineItems?: {
@@ -333,10 +333,16 @@ export class LiveRadarSweepAdapter {
             }
           }
           if (!claimedByForeign) {
+            const activeClaimWindowMs = 14 * 24 * 60 * 60 * 1000;
+            const nowMs = Date.now();
             for (const c of node.comments?.nodes ?? []) {
               const login = String(c?.author?.login ?? "").trim();
+              const createdMs = c?.createdAt ? Date.parse(c.createdAt) : NaN;
+              const isStale =
+                Number.isFinite(createdMs) && nowMs - createdMs > activeClaimWindowMs;
               if (
                 login &&
+                !isStale &&
                 login.toLowerCase() !== normViewer &&
                 !isBotLogin(login) &&
                 isClaimComment(c?.body ?? "")

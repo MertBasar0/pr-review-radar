@@ -483,17 +483,28 @@ export async function verifyIssueStillUnclaimed(
   if (foreignAssignee && !overrideClaimCheck) {
     return { ok: false, reason: `Issue #${issueNumber} @${foreignAssignee} kişisine atanmış.` };
   }
+  const ACTIVE_CLAIM_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
+  const nowMs = Date.now();
   for (const c of Array.isArray(issue.comments) ? issue.comments : []) {
     const author = normalizeHandle(c?.author?.login);
     if (author === viewer && viewer) {
       alreadyClaimedByViewer = true;
       continue;
     }
-    // Evidence, reproductions and questions do not block; only an explicit claim does.
-    if (!overrideClaimCheck && !isBotLogin(c?.author?.login) && isClaimComment(c?.body)) {
+    const createdMs = c?.createdAt ? Date.parse(String(c.createdAt)) : NaN;
+    const isStaleClaim =
+      Number.isFinite(createdMs) && nowMs - createdMs > ACTIVE_CLAIM_WINDOW_MS;
+    // Evidence, reproductions, questions, and abandoned >14d claims do not block; active claims do (unless analysis-only or overridden).
+    if (
+      !overrideClaimCheck &&
+      !allowAnalysisOnly &&
+      !isStaleClaim &&
+      !isBotLogin(c?.author?.login) &&
+      isClaimComment(c?.body)
+    ) {
       return {
         ok: false,
-        reason: `Issue #${issueNumber} üzerinde @${c?.author?.login} işi üstlendiğini yazmış — yarış çakışmasını önlemek için durduruldu.`,
+        reason: `Issue #${issueNumber} üzerinde @${c?.author?.login} yakın zamanda işi üstlendiğini yazmış — yarış çakışmasını önlemek için durduruldu.`,
       };
     }
   }
