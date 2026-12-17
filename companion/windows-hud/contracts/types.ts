@@ -331,7 +331,7 @@ export interface OpenHarnessWindowInfo {
 }
 
 export interface ResumeSessionSpec {
-  assistantKind: "codex" | "claude";
+  assistantKind: "codex" | "claude" | "agy";
   sessionId: string;
   runtime: "win32" | "wsl";
   cwd?: string | null;
@@ -339,10 +339,11 @@ export interface ResumeSessionSpec {
 }
 
 export interface PriorAssistantSessionHint {
-  assistantKind: "antigravity" | "codex" | "claude" | "clawhandoff";
+  assistantKind: "antigravity" | "agy" | "codex" | "claude" | "clawhandoff";
   sessionId: string;
   runtime?: "win32" | "wsl" | "ide";
   label: string;
+  conversationTitle?: string | null;
   summary: string | null;
   windowTitleHint?: string | null;
   cwd: string | null;

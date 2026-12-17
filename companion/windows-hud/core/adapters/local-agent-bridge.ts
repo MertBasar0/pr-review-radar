@@ -205,18 +205,24 @@ export class LocalAgentBridge {
   private buildResumedOwner(work: WorkCase, spec: ResumeSessionSpec, turnNumber: number): AgentOwner {
     const shortId = spec.sessionId.slice(0, 8);
     const kindTitle =
-      spec.assistantKind === "claude"
+      spec.assistantKind === "agy"
         ? spec.runtime === "wsl"
-          ? "Claude Code (WSL)"
-          : "Claude Code"
-        : spec.runtime === "wsl"
-          ? "Codex (WSL)"
-          : "Codex";
+          ? "Antigravity CLI (WSL)"
+          : "Antigravity CLI"
+        : spec.assistantKind === "claude"
+          ? spec.runtime === "wsl"
+            ? "Claude Code (WSL)"
+            : "Claude Code"
+          : spec.runtime === "wsl"
+            ? "Codex (WSL)"
+            : "Codex";
     const label = spec.label?.trim() || `${kindTitle} · ${shortId}`;
     const shortLabel =
-      spec.assistantKind === "claude"
-        ? `Yerel · Claude (${shortId})`
-        : `Yerel · Codex (${shortId})`;
+      spec.assistantKind === "agy"
+        ? `Yerel · AGY CLI (${shortId})`
+        : spec.assistantKind === "claude"
+          ? `Yerel · Claude (${shortId})`
+          : `Yerel · Codex (${shortId})`;
     return {
       kind: "local",
       provider: `${spec.assistantKind}-resume`,

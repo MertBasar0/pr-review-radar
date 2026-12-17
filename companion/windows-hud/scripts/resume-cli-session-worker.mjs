@@ -227,6 +227,33 @@ async function main() {
         replyText = parseClaudeOutput(res.stdout);
         errorDetail = (res.stderr || res.stdout || "").trim();
       }
+    } else if (assistantKind === "agy") {
+      if (runtime === "win32") {
+        const res = await runProcessWithStdin(
+          "agy",
+          ["--conversation", sessionId, "--mode", "accept-edits", "-p", promptText],
+          "",
+          { cwd: effectiveWinCwd },
+        );
+        exitCode = res.code;
+        replyText = res.stdout.trim();
+        errorDetail = (res.stderr || res.stdout || "").trim();
+      } else {
+        const script = [
+          'export PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:$PATH"',
+          'cd "$1" || exit 1',
+          'prompt_content="$(cat)"',
+          'agy --conversation "$2" --mode accept-edits -p "$prompt_content"',
+        ].join("\n");
+        const res = await runProcessWithStdin(
+          "wsl.exe",
+          ["-e", "bash", "-lc", script, "--", wslCwd, sessionId],
+          promptText,
+        );
+        exitCode = res.code;
+        replyText = res.stdout.trim();
+        errorDetail = (res.stderr || res.stdout || "").trim();
+      }
     } else {
       throw new Error(`Unsupported resume assistantKind: "${String(assistantKind)}"`);
     }

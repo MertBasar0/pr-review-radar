@@ -283,7 +283,12 @@ export class OdakSahnesiSidecar {
           };
         }
         const rawSpec = (req.params?.resumeSession ?? {}) as Partial<ResumeSessionSpec>;
-        const assistantKind = rawSpec.assistantKind === "claude" ? "claude" : "codex";
+        const assistantKind =
+          rawSpec.assistantKind === "claude"
+            ? "claude"
+            : rawSpec.assistantKind === "agy"
+              ? "agy"
+              : "codex";
         const runtime = rawSpec.runtime === "wsl" ? "wsl" : "win32";
         const sessionId = String(rawSpec.sessionId ?? "").trim();
         const spec: ResumeSessionSpec = {

@@ -135,6 +135,9 @@ function extractWorktreeBasename(wt?: string | null): string | null {
 
 function harnessKindForPriorSession(ps: PriorAssistantSessionHint): HarnessWindowKind {
   if (ps.assistantKind === "antigravity") return "antigravity";
+  if (ps.assistantKind === "agy") {
+    return ps.runtime === "wsl" ? "openclaw_terminal" : "antigravity";
+  }
   if (ps.assistantKind === "claude") return "claude";
   if (ps.assistantKind === "codex") return "codex";
   return "openclaw_terminal";
@@ -493,8 +496,11 @@ export function App(): JSX.Element {
   const openAgentPickerForCase = (partial: Omit<IntentMessage, "intentId" | "caseKey">) => {
     if (!activeCase) return;
     const resumablePrior = activeCase.priorSessions?.find(
-      (s): s is PriorAssistantSessionHint & { assistantKind: "codex" | "claude" } =>
-        s.canContinueInHud && (s.assistantKind === "codex" || s.assistantKind === "claude"),
+      (s): s is PriorAssistantSessionHint & { assistantKind: "codex" | "claude" | "agy" } =>
+        s.canContinueInHud &&
+        (s.assistantKind === "codex" ||
+          s.assistantKind === "claude" ||
+          s.assistantKind === "agy"),
     );
     if (resumablePrior) {
       setChosenResumeSpec({
@@ -551,7 +557,13 @@ export function App(): JSX.Element {
 
   const handleBindPriorSession = (ps: PriorAssistantSessionHint) => {
     if (!activeCase || inFlight) return;
-    if (ps.assistantKind !== "codex" && ps.assistantKind !== "claude") return;
+    if (
+      ps.assistantKind !== "codex" &&
+      ps.assistantKind !== "claude" &&
+      ps.assistantKind !== "agy"
+    ) {
+      return;
+    }
     beginFlight();
     bridge.send({
       type: "session.bindResume",
@@ -1287,7 +1299,9 @@ export function App(): JSX.Element {
                       >
                         <span className="mono">{ps.label}</span>
                         {ps.canContinueInHud &&
-                        (ps.assistantKind === "codex" || ps.assistantKind === "claude") ? (
+                        (ps.assistantKind === "codex" ||
+                          ps.assistantKind === "claude" ||
+                          ps.assistantKind === "agy") ? (
                           isBoundHere ? (
                             <span className="ds-stamp" data-tone="ok">
                               KÖPRÜ BAĞLI
@@ -1309,20 +1323,28 @@ export function App(): JSX.Element {
                             type="button"
                             className="ds-session-act"
                             title={
-                              freeChatValue.trim() && !ps.canContinueInHud
-                                ? `Açık ${ps.label} penceresini masaüstünde öne getir ve yazdığınız mesajı panoya kopyala`
-                                : `Açık ${ps.label} penceresini masaüstünde öne getir`
+                              ps.assistantKind === "antigravity"
+                                ? `Antigravity Masaüstü dışarıdan sekme değiştirmeye izin vermez; açık pencereyi öne getirir${
+                                    ps.conversationTitle
+                                      ? ` ("${ps.conversationTitle}" sohbet başlığını veya yazdığınız mesajı panoya kopyalar)`
+                                      : ""
+                                  }`
+                                : freeChatValue.trim() && !ps.canContinueInHud
+                                  ? `Açık ${ps.label} penceresini masaüstünde öne getir ve yazdığınız mesajı panoya kopyala`
+                                  : `Açık ${ps.label} penceresini masaüstünde öne getir`
                             }
                             onClick={() => {
                               const draft =
                                 !ps.canContinueInHud && freeChatValue.trim()
                                   ? freeChatValue.trim()
-                                  : null;
+                                  : ps.assistantKind === "antigravity" && ps.conversationTitle
+                                    ? ps.conversationTitle
+                                    : null;
                               handleFocusHarnessWindow(hKind, {
                                 titleHint: ps.windowTitleHint,
                                 copyText: draft,
                               });
-                              if (draft) {
+                              if (!ps.canContinueInHud && freeChatValue.trim()) {
                                 setFreeChatByCase((prev) => ({ ...prev, [caseKey]: "" }));
                               }
                             }}
@@ -1859,9 +1881,15 @@ export function App(): JSX.Element {
           {agentPicker?.kind === "case_intent" && activeCase?.priorSessions
             ? activeCase.priorSessions
                 .filter(
-                  (ps): ps is PriorAssistantSessionHint & { assistantKind: "codex" | "claude" } =>
+                  (
+                    ps,
+                  ): ps is PriorAssistantSessionHint & {
+                    assistantKind: "codex" | "claude" | "agy";
+                  } =>
                     ps.canContinueInHud &&
-                    (ps.assistantKind === "codex" || ps.assistantKind === "claude"),
+                    (ps.assistantKind === "codex" ||
+                      ps.assistantKind === "claude" ||
+                      ps.assistantKind === "agy"),
                 )
                 .map((ps) => {
                   const runtime = ps.runtime === "wsl" ? "wsl" : "win32";

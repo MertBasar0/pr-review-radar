@@ -255,9 +255,17 @@ internal static class HarnessWindowActivator
             ? best.WindowTitle[..49] + "…"
             : best.WindowTitle;
 
+        bool exactThreadAlreadyActive =
+            string.IsNullOrWhiteSpace(titleHint) ||
+            best.WindowTitle.Contains(titleHint, StringComparison.OrdinalIgnoreCase);
+
+        string summaryText = exactThreadAlreadyActive
+            ? $"{best.ProcessName} penceresi (\"{shortTitle}\") masaüstünde öne getirildi."
+            : $"{best.ProcessName} öne getirildi — sol kenar çubuğundan \"{titleHint}\" sohbetini seçin.";
+
         return new FocusHarnessResult(
             Ok: true,
-            Summary: $"{best.ProcessName} penceresi (\"{shortTitle}\") masaüstünde öne getirildi.",
+            Summary: summaryText,
             MatchedWindowTitle: best.WindowTitle);
     }
 

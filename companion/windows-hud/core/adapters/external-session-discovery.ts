@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import type {
   DetectedAgentTargetView,
   PriorAssistantSessionHint,
@@ -10,19 +11,23 @@ import type {
 
 export interface ExternalSessionScanPaths {
   antigravityBrainDir?: string;
+  agyCliDir?: string | null;
+  wslAgyCliDir?: string | null;
   codexSessionsDir?: string;
   claudeProjectsDir?: string;
   wslCodexSessionsDir?: string | null;
   wslClaudeProjectsDir?: string | null;
   winClaudeCliAvailable?: boolean;
+  winAgyCliAvailable?: boolean;
   hudRoot?: string;
 }
 
 interface IndexedExternalSession {
-  assistantKind: "antigravity" | "codex" | "claude";
+  assistantKind: "antigravity" | "agy" | "codex" | "claude";
   sessionId: string;
   runtime: "win32" | "wsl" | "ide";
   label: string;
+  conversationTitle: string | null;
   summary: string | null;
   windowTitleHint: string | null;
   cwd: string | null;
@@ -31,6 +36,12 @@ interface IndexedExternalSession {
   lastActivityMs: number;
   searchBlob: string;
   canContinueInHud: boolean;
+}
+
+function extractRefNumbers(text: string | null | undefined): string[] {
+  if (!text) return [];
+  const matches = text.match(/\b\d{5,6}\b/g);
+  return matches ? [...new Set(matches)] : [];
 }
 
 function normPath(raw: string | null | undefined): string | null {
@@ -122,12 +133,15 @@ async function listRecentJsonlFiles(dir: string, maxDepth: number, limit: number
  */
 export class ExternalSessionDiscovery {
   private readonly antigravityBrainDir: string;
+  private readonly explicitAgyCliDir: string | null | undefined;
+  private readonly explicitWslAgyCliDir: string | null | undefined;
   private readonly codexSessionsDir: string;
   private readonly claudeProjectsDir: string;
   private readonly explicitWslCodexDir: string | null | undefined;
   private readonly explicitWslClaudeDir: string | null | undefined;
   private readonly scanAutoWsl: boolean;
   private readonly winClaudeCliAvailable: boolean;
+  private readonly winAgyCliAvailable: boolean;
   private readonly hudRoot: string | null;
 
   private wslHomeUncPromise: Promise<string | null> | null = null;
@@ -138,6 +152,8 @@ export class ExternalSessionDiscovery {
     const home = os.homedir();
     this.antigravityBrainDir =
       paths.antigravityBrainDir ?? path.join(home, ".gemini", "antigravity", "brain");
+    this.explicitAgyCliDir = paths.agyCliDir;
+    this.explicitWslAgyCliDir = paths.wslAgyCliDir;
     this.codexSessionsDir = paths.codexSessionsDir ?? path.join(home, ".codex", "sessions");
     this.claudeProjectsDir = paths.claudeProjectsDir ?? path.join(home, ".claude", "projects");
     this.explicitWslCodexDir = paths.wslCodexSessionsDir;
@@ -146,23 +162,27 @@ export class ExternalSessionDiscovery {
     this.scanAutoWsl =
       process.platform === "win32" &&
       paths.codexSessionsDir === undefined &&
-      paths.claudeProjectsDir === undefined;
+      paths.claudeProjectsDir === undefined &&
+      paths.antigravityBrainDir === undefined;
     this.winClaudeCliAvailable =
       paths.winClaudeCliAvailable ??
       (paths.claudeProjectsDir !== undefined
         ? true
-        : this.detectWinClaudeCliSync());
+        : this.detectWinBinaryOnPathSync("claude"));
+    this.winAgyCliAvailable =
+      paths.winAgyCliAvailable ??
+      (paths.agyCliDir !== undefined ? true : this.detectWinBinaryOnPathSync("agy"));
     this.hudRoot = paths.hudRoot ?? null;
     this.cacheTtlMs = cacheTtlMs;
   }
 
-  private detectWinClaudeCliSync(): boolean {
+  private detectWinBinaryOnPathSync(baseName: string): boolean {
     const pathEnv = process.env.PATH ?? "";
     for (const seg of pathEnv.split(path.delimiter)) {
       if (!seg) continue;
       if (
-        existsSync(path.join(seg, "claude.exe")) ||
-        existsSync(path.join(seg, "claude.cmd"))
+        existsSync(path.join(seg, `${baseName}.exe`)) ||
+        existsSync(path.join(seg, `${baseName}.cmd`))
       ) {
         return true;
       }
@@ -274,6 +294,18 @@ export class ExternalSessionDiscovery {
     }
 
     const wslHome = await this.resolveWslHomeUnc();
+    const winAgyCliDir =
+      this.explicitAgyCliDir !== undefined
+        ? this.explicitAgyCliDir
+        : this.scanAutoWsl
+          ? path.join(os.homedir(), ".gemini", "antigravity-cli")
+          : null;
+    const wslAgyCliDir =
+      this.explicitWslAgyCliDir !== undefined
+        ? this.explicitWslAgyCliDir
+        : wslHome
+          ? path.join(wslHome, ".gemini", "antigravity-cli")
+          : null;
     const wslCodexDir =
       this.explicitWslCodexDir !== undefined
         ? this.explicitWslCodexDir
@@ -287,34 +319,117 @@ export class ExternalSessionDiscovery {
           ? path.join(wslHome, ".claude", "projects")
           : null;
 
-    const [agy, winCodex, wslCodex, winClaude, wslClaude] = await Promise.all([
-      this.scanAntigravitySessions(),
-      this.scanCodexSessions(this.codexSessionsDir, "win32"),
-      wslCodexDir ? this.scanCodexSessions(wslCodexDir, "wsl") : Promise.resolve([]),
-      this.scanClaudeSessions(this.claudeProjectsDir, "win32", this.winClaudeCliAvailable),
-      wslClaudeDir ? this.scanClaudeSessions(wslClaudeDir, "wsl", true) : Promise.resolve([]),
-    ]);
+    const [agyDesktop, winAgyCli, wslAgyCli, winCodex, wslCodex, winClaude, wslClaude] =
+      await Promise.all([
+        this.scanAntigravityStore(this.antigravityBrainDir, {
+          assistantKind: "antigravity",
+          runtime: "ide",
+          canContinueInHud: false,
+          labelPrefix: "Antigravity",
+        }),
+        winAgyCliDir
+          ? this.scanAntigravityStore(path.join(winAgyCliDir, "brain"), {
+              assistantKind: "agy",
+              runtime: "win32",
+              canContinueInHud: this.winAgyCliAvailable,
+              labelPrefix: "Antigravity CLI",
+            })
+          : Promise.resolve([]),
+        wslAgyCliDir
+          ? this.scanAntigravityStore(path.join(wslAgyCliDir, "brain"), {
+              assistantKind: "agy",
+              runtime: "wsl",
+              canContinueInHud: true,
+              labelPrefix: "Antigravity CLI (WSL)",
+            })
+          : Promise.resolve([]),
+        this.scanCodexSessions(this.codexSessionsDir, "win32"),
+        wslCodexDir ? this.scanCodexSessions(wslCodexDir, "wsl") : Promise.resolve([]),
+        this.scanClaudeSessions(this.claudeProjectsDir, "win32", this.winClaudeCliAvailable),
+        wslClaudeDir ? this.scanClaudeSessions(wslClaudeDir, "wsl", true) : Promise.resolve([]),
+      ]);
 
-    const sessions = [...agy, ...winCodex, ...wslCodex, ...wslClaude, ...winClaude].sort(
-      (a, b) => b.lastActivityMs - a.lastActivityMs,
-    );
+    const sessions = [
+      ...winAgyCli,
+      ...wslAgyCli,
+      ...agyDesktop,
+      ...winCodex,
+      ...wslCodex,
+      ...wslClaude,
+      ...winClaude,
+    ].sort((a, b) => b.lastActivityMs - a.lastActivityMs);
     this.cache = { expiresAt: now + this.cacheTtlMs, sessions };
     return sessions;
   }
 
-  private async scanAntigravitySessions(): Promise<IndexedExternalSession[]> {
+  private readConversationSummaryMap(brainDir: string): Map<
+    string,
+    { title: string; nestingDepth: number; killed: boolean }
+  > {
+    const map = new Map<string, { title: string; nestingDepth: number; killed: boolean }>();
+    const dbPath = path.resolve(brainDir, "..", "conversation_summaries.db");
+    if (!existsSync(dbPath)) return map;
+    let db: DatabaseSync | null = null;
+    try {
+      db = new DatabaseSync(dbPath, { readOnly: true });
+      const rows = db
+        .prepare(
+          "SELECT conversation_id, title, nesting_depth, killed FROM conversation_summaries ORDER BY last_modified_time DESC LIMIT 120",
+        )
+        .all() as Array<{
+        conversation_id?: string;
+        title?: string;
+        nesting_depth?: number;
+        killed?: number;
+      }>;
+      for (const r of rows) {
+        if (!r.conversation_id) continue;
+        map.set(r.conversation_id, {
+          title: String(r.title ?? "").trim(),
+          nestingDepth: Number(r.nesting_depth ?? 0),
+          killed: Boolean(r.killed),
+        });
+      }
+    } catch {
+      // Non-fatal if DB is busy or absent in unit tests.
+    } finally {
+      try {
+        db?.close();
+      } catch {
+        // Ignore close error.
+      }
+    }
+    return map;
+  }
+
+  private async scanAntigravityStore(
+    brainDir: string,
+    opts: {
+      assistantKind: "antigravity" | "agy";
+      runtime: "win32" | "wsl" | "ide";
+      canContinueInHud: boolean;
+      labelPrefix: string;
+    },
+  ): Promise<IndexedExternalSession[]> {
     const results: IndexedExternalSession[] = [];
     let dirs;
     try {
-      dirs = await fs.readdir(this.antigravityBrainDir, { withFileTypes: true });
+      dirs = await fs.readdir(brainDir, { withFileTypes: true });
     } catch {
       return results;
     }
 
+    const summaryMap = this.readConversationSummaryMap(brainDir);
+
     const candidates: Array<{ id: string; transcriptPath: string; dirPath: string; mtimeMs: number }> = [];
     for (const d of dirs) {
       if (!d.isDirectory() || !/^[0-9a-f-]{20,}$/i.test(d.name)) continue;
-      const dirPath = path.join(this.antigravityBrainDir, d.name);
+      const meta = summaryMap.get(d.name);
+      if (meta && (meta.nestingDepth > 0 || meta.killed)) {
+        // Skip internal child subagent threads and killed threads!
+        continue;
+      }
+      const dirPath = path.join(brainDir, d.name);
       const transcriptPath = path.join(dirPath, ".system_generated", "logs", "transcript.jsonl");
       try {
         const st = await fs.stat(transcriptPath);
@@ -327,7 +442,7 @@ export class ExternalSessionDiscovery {
     }
 
     candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
-    for (const item of candidates.slice(0, 25)) {
+    for (const item of candidates.slice(0, 35)) {
       const sample = await readBoundedHeadAndTail(item.transcriptPath, 8_192, 24_576);
       if (!sample) continue;
 
@@ -339,20 +454,28 @@ export class ExternalSessionDiscovery {
         // Ignore artifact dir listing error.
       }
 
-      const blob = `${sample.head}\n${sample.tail}\n${artifactNames}`.toLowerCase();
+      const rawTitle = summaryMap.get(item.id)?.title || null;
+      const shortTitle =
+        rawTitle && rawTitle.length > 44 ? `${rawTitle.slice(0, 41)}…` : rawTitle;
+      const label = shortTitle
+        ? `${opts.labelPrefix} · "${shortTitle}"`
+        : `${opts.labelPrefix} · ${item.id.slice(0, 8)}`;
+
+      const blob = `${rawTitle ?? ""}\n${sample.head}\n${sample.tail}\n${artifactNames}`.toLowerCase();
       results.push({
-        assistantKind: "antigravity",
+        assistantKind: opts.assistantKind,
         sessionId: item.id,
-        runtime: "ide",
-        label: `Antigravity · ${item.id.slice(0, 8)}`,
-        summary: artifactNames ? `Artefaktlar: ${artifactNames.slice(0, 90)}` : null,
-        windowTitleHint: null,
+        runtime: opts.runtime,
+        label,
+        conversationTitle: rawTitle,
+        summary: artifactNames ? `Artefaktlar: ${artifactNames.slice(0, 90)}` : rawTitle,
+        windowTitleHint: rawTitle,
         cwd: null,
         cwdNorm: null,
         lastActivityAt: new Date(sample.mtimeMs).toISOString(),
         lastActivityMs: sample.mtimeMs,
         searchBlob: blob,
-        canContinueInHud: false,
+        canContinueInHud: opts.canContinueInHud,
       });
     }
     return results;
@@ -395,6 +518,7 @@ export class ExternalSessionDiscovery {
           runtime === "wsl"
             ? `Codex (WSL) · ${sessionId.slice(0, 8)}`
             : `Codex · ${sessionId.slice(0, 8)}`,
+        conversationTitle: null,
         summary: wtBase ? `Dizin: ${wtBase}` : null,
         windowTitleHint: wtBase,
         cwd,
@@ -464,6 +588,7 @@ export class ExternalSessionDiscovery {
           runtime === "wsl"
             ? `Claude Code (WSL) · ${sessionId.slice(0, 8)}`
             : `Claude Desktop · ${sessionId.slice(0, 8)}`,
+        conversationTitle: null,
         summary: `Proje: ${item.projName.slice(-42)}`,
         windowTitleHint: wtBase,
         cwd,
@@ -494,50 +619,84 @@ export class ExternalSessionDiscovery {
       const branch = v.gitFacts.branch?.toLowerCase() ?? v.prFacts.binding?.branch?.toLowerCase() ?? null;
       const numStr = String(v.identity.number);
       const prNumStr = v.prFacts.binding ? String(v.prFacts.binding.number) : null;
+      const caseRefNumbers = new Set<string>([
+        numStr,
+        ...(prNumStr ? [prNumStr] : []),
+        ...extractRefNumbers(wtBase),
+        ...extractRefNumbers(branch),
+      ]);
+
+      const scored: Array<{ hint: PriorAssistantSessionHint; score: number }> = [];
 
       for (const s of sessions) {
-        let matchedBy: "worktree" | "pr_number" | "branch" | null = null;
+        // Prevent cross-issue false positives when a conversation title explicitly names a DIFFERENT 5-6 digit issue/PR!
+        const titleNums = extractRefNumbers(s.conversationTitle);
+        if (titleNums.length > 0 && !titleNums.some((tn) => caseRefNumbers.has(tn))) {
+          continue;
+        }
 
-        if (
+        let matchedBy: "worktree" | "pr_number" | "branch" | null = null;
+        let score = 0;
+
+        if (titleNums.length > 0 && titleNums.some((tn) => caseRefNumbers.has(tn))) {
+          matchedBy = "pr_number";
+          score = 100;
+        } else if (
           wtNorm &&
-          (s.cwdNorm === wtNorm ||
-            (wtClaudeSlug && s.cwdNorm === wtClaudeSlug) ||
-            (wtBase && wtBase.length >= 6 && s.searchBlob.includes(wtBase)))
+          (s.cwdNorm === wtNorm || (wtClaudeSlug && s.cwdNorm === wtClaudeSlug))
         ) {
           matchedBy = "worktree";
+          score = 90;
         } else if (branch && branch.length >= 8 && branch !== "main" && s.searchBlob.includes(branch)) {
           matchedBy = "branch";
-        } else if (
-          (numStr.length >= 4 &&
-            (s.searchBlob.includes(`#${numStr}`) ||
-              s.searchBlob.includes(`/${numStr}`) ||
-              s.searchBlob.includes(`-${numStr}`))) ||
-          (prNumStr &&
-            prNumStr.length >= 4 &&
-            (s.searchBlob.includes(`#${prNumStr}`) || s.searchBlob.includes(`/${prNumStr}`)))
-        ) {
-          matchedBy = "pr_number";
+          score = 75;
+        } else if (wtBase && wtBase.length >= 6 && s.searchBlob.includes(wtBase)) {
+          matchedBy = "worktree";
+          score = 55;
+        } else {
+          for (const refN of caseRefNumbers) {
+            if (
+              refN.length >= 4 &&
+              (s.searchBlob.includes(`#${refN}`) ||
+                s.searchBlob.includes(`/${refN}`) ||
+                s.searchBlob.includes(`-${refN}`) ||
+                s.searchBlob.includes(`issue ${refN}`) ||
+                s.searchBlob.includes(`pr ${refN}`))
+            ) {
+              matchedBy = "pr_number";
+              score = 65;
+              break;
+            }
+          }
         }
 
         if (matchedBy) {
           const dedupKey = `${s.assistantKind}:${s.sessionId}`;
           if (!seenKinds.has(dedupKey)) {
             seenKinds.add(dedupKey);
-            matched.push({
-              assistantKind: s.assistantKind,
-              sessionId: s.sessionId,
-              runtime: s.runtime,
-              label: s.label,
-              summary: s.summary,
-              windowTitleHint: s.windowTitleHint ?? wtBase,
-              cwd: s.cwd,
-              matchedBy,
-              lastActivityAt: s.lastActivityAt,
-              canContinueInHud: s.canContinueInHud,
+            scored.push({
+              score: score + (s.canContinueInHud ? 5 : 0),
+              hint: {
+                assistantKind: s.assistantKind,
+                sessionId: s.sessionId,
+                runtime: s.runtime,
+                label: s.label,
+                conversationTitle: s.conversationTitle,
+                summary: s.summary,
+                windowTitleHint: s.windowTitleHint ?? wtBase,
+                cwd: s.cwd,
+                matchedBy,
+                lastActivityAt: s.lastActivityAt,
+                canContinueInHud: s.canContinueInHud,
+              },
             });
           }
         }
-        if (matched.length >= 4) break;
+      }
+
+      scored.sort((a, b) => b.score - a.score);
+      for (const item of scored.slice(0, 4)) {
+        matched.push(item.hint);
       }
 
       return matched.length > 0 ? { ...v, priorSessions: matched } : v;

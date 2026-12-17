@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { AutomationPilot } from "../adapters/automation-pilot.ts";
 import { ExternalSessionDiscovery } from "../adapters/external-session-discovery.ts";
@@ -18,11 +19,57 @@ test("F5.1 ExternalSessionDiscovery correlates Antigravity, Codex, and Claude se
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "odak-f5-sess-"));
   try {
     const brainId = "881792e6-3271-4bd8-80b6-59f9c16738fa";
-    const agyLogDir = path.join(tmp, "brain", brainId, ".system_generated", "logs");
+    const unrelatedId = "570008dd-3b59-47e6-bfb3-06b4e377bdb0";
+    const agyLogDir = path.join(tmp, "agy-desktop", "brain", brainId, ".system_generated", "logs");
+    const unrelatedLogDir = path.join(
+      tmp,
+      "agy-desktop",
+      "brain",
+      unrelatedId,
+      ".system_generated",
+      "logs",
+    );
     await fs.mkdir(agyLogDir, { recursive: true });
+    await fs.mkdir(unrelatedLogDir, { recursive: true });
     await fs.writeFile(
       path.join(agyLogDir, "transcript.jsonl"),
       JSON.stringify({ text: "Investigating openclaw/openclaw#153915 in openclaw-153915" }) + "\n",
+      "utf8",
+    );
+    await fs.writeFile(
+      path.join(unrelatedLogDir, "transcript.jsonl"),
+      JSON.stringify({ text: "git worktree list showed E:/openclaw-153915" }) + "\n",
+      "utf8",
+    );
+
+    const sumDb = new DatabaseSync(path.join(tmp, "agy-desktop", "conversation_summaries.db"));
+    sumDb.exec(`
+      CREATE TABLE conversation_summaries (
+        conversation_id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        nesting_depth INTEGER NOT NULL DEFAULT 0,
+        killed INTEGER NOT NULL DEFAULT 0,
+        last_modified_time TEXT NOT NULL
+      );
+    `);
+    sumDb
+      .prepare(
+        "INSERT INTO conversation_summaries (conversation_id, title, nesting_depth, killed, last_modified_time) VALUES (?, ?, 0, 0, ?)",
+      )
+      .run(brainId, "OpenClaw Issue 153915 Analysis", "2026-12-17T20:00:00Z");
+    sumDb
+      .prepare(
+        "INSERT INTO conversation_summaries (conversation_id, title, nesting_depth, killed, last_modified_time) VALUES (?, ?, 0, 0, ?)",
+      )
+      .run(unrelatedId, "OpenClaw Issue 216163 Evaluation", "2026-12-17T19:00:00Z");
+    sumDb.close();
+
+    const agyCliId = "11223344-5566-7788-99aa-bbccddeeff00";
+    const agyCliLogDir = path.join(tmp, "agy-cli", "brain", agyCliId, ".system_generated", "logs");
+    await fs.mkdir(agyCliLogDir, { recursive: true });
+    await fs.writeFile(
+      path.join(agyCliLogDir, "transcript.jsonl"),
+      JSON.stringify({ text: "Working on openclaw-153915 via agy CLI" }) + "\n",
       "utf8",
     );
 
@@ -62,7 +109,8 @@ test("F5.1 ExternalSessionDiscovery correlates Antigravity, Codex, and Claude se
     );
 
     const discovery = new ExternalSessionDiscovery({
-      antigravityBrainDir: path.join(tmp, "brain"),
+      antigravityBrainDir: path.join(tmp, "agy-desktop", "brain"),
+      wslAgyCliDir: path.join(tmp, "agy-cli"),
       codexSessionsDir: path.join(tmp, "codex"),
       claudeProjectsDir: path.join(tmp, "claude"),
       hudRoot: hudDir,
@@ -92,7 +140,16 @@ test("F5.1 ExternalSessionDiscovery correlates Antigravity, Codex, and Claude se
     const [enriched] = await discovery.enrichCaseViews([arbitrator.projectView(wc)]);
     assert.ok(enriched?.priorSessions);
     const kinds = enriched.priorSessions.map((s) => s.assistantKind).sort();
-    assert.deepEqual(kinds, ["antigravity", "claude", "codex"]);
+    assert.deepEqual(kinds, ["agy", "antigravity", "claude", "codex"]);
+    const desktopHint = enriched.priorSessions.find((s) => s.assistantKind === "antigravity");
+    assert.equal(desktopHint?.label, 'Antigravity · "OpenClaw Issue 153915 Analysis"');
+    assert.equal(desktopHint?.canContinueInHud, false);
+    assert.ok(
+      !enriched.priorSessions.some((s) => s.sessionId === unrelatedId),
+      "Unrelated Antigravity chat explicitly titled Issue 216163 must be filtered out",
+    );
+    const cliHint = enriched.priorSessions.find((s) => s.assistantKind === "agy");
+    assert.equal(cliHint?.canContinueInHud, true);
   } finally {
     await fs.rm(tmp, { recursive: true, force: true });
   }
