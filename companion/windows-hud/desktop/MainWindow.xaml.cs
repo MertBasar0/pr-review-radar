@@ -57,6 +57,7 @@ public partial class MainWindow : Window
             text => Dispatcher.Invoke(() => Clipboard.SetText(text)),
             () => Dispatcher.Invoke(ReadWindowMetrics),
             count => Dispatcher.Invoke(() => _tray?.UpdateYourTurnBadge(count)),
+            (title, body) => Dispatcher.Invoke(() => _tray?.ShowBalloonNotification(title, body)),
             smokeTest: options.SmokeTest);
 
         Loaded += OnMainWindowLoaded;

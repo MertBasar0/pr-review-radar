@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { AutomationPilot } from "../adapters/automation-pilot.ts";
 import { ExternalSessionDiscovery } from "../adapters/external-session-discovery.ts";
 import { LiveMutationAdapter } from "../adapters/live-mutation-adapter.ts";
 import { LiveRadarSweepAdapter } from "../adapters/live-radar-sweep-adapter.ts";
@@ -53,6 +54,8 @@ test("F5.1 ExternalSessionDiscovery correlates Antigravity, Codex, and Claude se
           { id: "bridge:robo-1", label: "Robo Browser", runtime: "win32", transport: "browser", ready: true, isRoboBrowser: true },
           { id: "wsl-claude", label: "Claude Code (WSL)", runtime: "wsl", transport: "acp", ready: true },
           { id: "win-codex", label: "Windows Codex", runtime: "win32", transport: "codex", ready: true },
+          { id: "wsl-openclaw:opus", label: "OpenClaw · Claude Opus", runtime: "wsl", transport: "acp", ready: true },
+          { id: "wsl-openclaw:codex", label: "OpenClaw · GPT-5.5 Codex", runtime: "wsl", transport: "acp", ready: true },
         ],
       }),
       "utf8",
@@ -68,8 +71,8 @@ test("F5.1 ExternalSessionDiscovery correlates Antigravity, Codex, and Claude se
     const targets = await discovery.readDetectedAgentTargets(hudDir, { roboAvailable: false });
     assert.deepEqual(
       targets.map((t) => t.id),
-      ["win-codex", "wsl-claude", "antigravity-ide"],
-      "Robo browser targets must be excluded and win-codex / wsl-claude / antigravity-ide prioritized",
+      ["wsl-openclaw:codex", "wsl-openclaw:opus", "win-codex", "wsl-claude", "antigravity-ide"],
+      "OpenClaw workers must rank #1 default ahead of win-codex / wsl-claude / antigravity-ide, and Robo browser targets must be excluded",
     );
 
     const arbitrator = new ActionArbitrator({ roboAvailable: false });
@@ -953,6 +956,347 @@ test("F5.7 race guard catches 'I'd like to work on this', parses exit-1 launcher
     assert.equal(extStillExists, true, "External user worktree must NEVER be deleted even with forceCleanDirty=true");
     store.close();
     await fs.rm(externalUserWt, { recursive: true, force: true });
+  } finally {
+    await fs.rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test("F5.8 AutomationPilot defaults to OpenClaw #1, defers self-fix PR authors, claims & opens PRs end-to-end, stops on race, and logs per-operation summaries", async () => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "odak-f5-autopilot-"));
+  try {
+    await fs.mkdir(path.join(tmp, "scripts"), { recursive: true });
+    await fs.mkdir(path.join(tmp, "state", "handoffs"), { recursive: true });
+    const wt227002 = path.join(tmp, "state", "worktrees", "issue-227002");
+    const wt227003 = path.join(tmp, "state", "worktrees", "issue-227003");
+    await fs.mkdir(wt227002, { recursive: true });
+    await fs.mkdir(wt227003, { recursive: true });
+    await fs.writeFile(path.join(tmp, "scripts", "handoff-launcher.mjs"), "// stub\n", "utf8");
+    await fs.writeFile(
+      path.join(tmp, "state", "config.json"),
+      JSON.stringify({
+        viewerHandle: "MertBasar0",
+        repositories: ["openclaw/openclaw"],
+        watch: { repo: "openclaw/openclaw", localRepoPath: tmp },
+      }),
+      "utf8",
+    );
+    await fs.writeFile(
+      path.join(tmp, "state", "detected-agents.json"),
+      JSON.stringify({
+        agents: [
+          {
+            id: "win-codex",
+            label: "Windows Codex · GPT-6.2 Sol",
+            runtime: "win32",
+            transport: "codex",
+            ready: true,
+          },
+          {
+            id: "wsl-openclaw:codex",
+            label: "OpenClaw · GPT-5.5 Codex · gpt-5.6-sol",
+            runtime: "wsl",
+            transport: "acp",
+            ready: true,
+          },
+        ],
+      }),
+      "utf8",
+    );
+
+    const nowIso = new Date().toISOString();
+    await fs.writeFile(
+      path.join(tmp, "state", "watch-report.json"),
+      JSON.stringify({
+        repo: "openclaw/openclaw",
+        capturedAt: nowIso,
+        activeCandidates: [
+          {
+            number: 227001,
+            untrustedTitle: "fix: active contributor just filed this before opening own PR",
+            priorityFocus: true,
+            priority: "P1",
+            extractedPaths: ["src/gateway/server.ts"],
+          },
+          {
+            number: 227002,
+            untrustedTitle: "fix: non-contributor clean queueable bug",
+            priorityFocus: false,
+            priority: "P2",
+            extractedPaths: ["src/channels/reply.ts"],
+          },
+          {
+            number: 227003,
+            untrustedTitle: "fix: third-party PR appears while OpenClaw codes",
+            priorityFocus: false,
+            priority: "P2",
+            extractedPaths: ["src/plugins/loader.ts"],
+          },
+        ],
+      }),
+      "utf8",
+    );
+
+    let raceOpenedDuring227003 = false;
+    const executedCommands: Array<{ file: string; args: readonly string[] }> = [];
+
+    const store = new WorkCaseStore(":memory:");
+    const surfaceAdapter = new SurfaceDiscoveryAdapter({ hudRoot: tmp });
+    const sessionDiscovery = new ExternalSessionDiscovery({ hudRoot: tmp });
+
+    const pilot = new AutomationPilot({
+      hudRoot: tmp,
+      stateSourceRoot: tmp,
+      store,
+      surfaceAdapter,
+      radarSweepAdapter: null,
+      sessionDiscovery,
+      refreshCandidatePool: async () => undefined,
+      inspectIssueMeta: async (_repo, issueNumber) => {
+        if (issueNumber === 227001) {
+          return {
+            authorLogin: "zhangguiping-xydt",
+            createdAt: new Date(Date.now() - 8 * 60_000).toISOString(), // 8 mins old (< 50m cooldown)
+            state: "OPEN",
+            hasNoNewFixPr: false,
+            openForeignPrNumber: null,
+            authorHasRecentRepoPrs: true,
+          };
+        }
+        if (issueNumber === 227003 && raceOpenedDuring227003) {
+          return {
+            authorLogin: "martwin090056",
+            createdAt: new Date(Date.now() - 2 * 3600_000).toISOString(),
+            state: "OPEN",
+            hasNoNewFixPr: false,
+            openForeignPrNumber: 227105,
+            authorHasRecentRepoPrs: false,
+          };
+        }
+        return {
+          authorLogin: "martwin090056",
+          createdAt: new Date(Date.now() - 2 * 3600_000).toISOString(),
+          state: "OPEN",
+          hasNoNewFixPr: false,
+          openForeignPrNumber: null,
+          authorHasRecentRepoPrs: false,
+        };
+      },
+      runner: async (file, args) => {
+        executedCommands.push({ file, args });
+        if (file === process.execPath && args.includes("launch")) {
+          const issIdx = args.indexOf("--issue");
+          const issNum = Number(args[issIdx + 1]);
+          assert.equal(args[args.indexOf("--agent-id") + 1], "wsl-openclaw:codex");
+          assert.equal(args.includes("--claim-comment-file"), true);
+          return {
+            stdout: JSON.stringify({
+              ok: true,
+              handoffId: `hoff_auto_${issNum}`,
+              worktreePath: issNum === 227002 ? wt227002 : wt227003,
+              agentLabel: "OpenClaw · GPT-5.5 Codex · gpt-5.6-sol",
+              commentPosted: true,
+            }),
+            stderr: "",
+          };
+        }
+        if (file === "git") {
+          if (args.includes("status")) return { stdout: "", stderr: "" };
+          if (args.includes("rev-parse") && args.includes("HEAD")) {
+            return { stdout: "abcdef1234567890abcdef1234567890abcdef12\n", stderr: "" };
+          }
+          if (args.includes("merge-base")) {
+            return { stdout: "1111111122222222333333334444444455555555\n", stderr: "" };
+          }
+          if (args.includes("diff") && args.includes("--check")) {
+            return { stdout: "", stderr: "" };
+          }
+          if (args.includes("diff") && args.includes("--numstat")) {
+            return {
+              stdout: "6\t8\tsrc/channels/reply.ts\n18\t0\tsrc/channels/reply.test.ts\n",
+              stderr: "",
+            };
+          }
+          if (args.includes("remote") && args.includes("-v")) {
+            return {
+              stdout:
+                "origin\thttps://github.com/openclaw/openclaw.git (fetch)\nfork\thttps://github.com/MertBasar0/openclaw.git (push)\n",
+              stderr: "",
+            };
+          }
+          if (args.includes("log")) {
+            return {
+              stdout: "fix(channels): preserve reply correlation (#227002)\n",
+              stderr: "",
+            };
+          }
+          if (args.includes("push")) {
+            return { stdout: "", stderr: "" };
+          }
+        }
+        if (file === "gh") {
+          if (args[0] === "api" && args[1] === "user") {
+            return { stdout: "MertBasar0\n", stderr: "" };
+          }
+          if (args[0] === "pr" && args[1] === "create") {
+            return {
+              stdout: "https://github.com/openclaw/openclaw/pull/227099\n",
+              stderr: "",
+            };
+          }
+        }
+        return { stdout: "", stderr: "" };
+      },
+    });
+
+    const sidecar = new OdakSahnesiSidecar(store, new ActionArbitrator(), {
+      syncSourceRoot: tmp,
+      surfaceAdapter,
+      sessionDiscovery,
+      automationPilot: pilot,
+    });
+
+    // 1. Enable automation via RPC (OpenClaw #1 default selected automatically)
+    const enableRes = await sidecar.handleRequest({
+      jsonrpc: "2.0",
+      id: 801,
+      method: "automation.set",
+      params: { enabled: true, runImmediateTick: false },
+    });
+    assert.equal(enableRes.error, undefined);
+    const enabledAuto = (enableRes.result as { automation: { enabled: boolean; targetAgentId: string } }).automation;
+    assert.equal(enabledAuto.enabled, true);
+    assert.equal(enabledAuto.targetAgentId, "wsl-openclaw:codex");
+
+    // 2. Tick #1: defers #227001 (active contributor self-fix window) and immediately claims & launches #227002!
+    const tick1Res = await sidecar.handleRequest({
+      jsonrpc: "2.0",
+      id: 802,
+      method: "automation.tick",
+    });
+    const tick1Auto = (tick1Res.result as {
+      automation: {
+        activeIssueNumber: number | null;
+        stats: { claimedCount: number; skippedOrStoppedCount: number };
+        operations: Array<{ issueNumber: number | null; stage: string; summary: string }>;
+      };
+    }).automation;
+    assert.equal(tick1Auto.activeIssueNumber, 227002);
+    assert.equal(tick1Auto.stats.claimedCount, 1);
+    assert.ok(
+      tick1Auto.operations.some(
+        (op) => op.issueNumber === 227001 && op.stage === "skipped" && /aktif PR katılımcısı/.test(op.summary),
+      ),
+      "Active PR contributor #227001 must be deferred during self-fix cooldown window",
+    );
+    assert.ok(
+      tick1Auto.operations.some((op) => op.issueNumber === 227002 && op.stage === "claimed"),
+      "Clean candidate #227002 must be claimed and started on OpenClaw",
+    );
+
+    // 3. Simulate OpenClaw finishing #227002 cleanly on disk -> Tick #2 verifies, pushes & opens PR #227099!
+    await fs.writeFile(
+      path.join(tmp, "state", "handoffs", "session-issue-227002.json"),
+      JSON.stringify({
+        repo: "openclaw/openclaw",
+        issueNumber: 227002,
+        handoffId: "hoff_auto_227002",
+        turnId: "turn_auto_done_1",
+        turnNumber: 1,
+        phase: "settled",
+        worktreePath: wt227002,
+        lastReplySummary: "Preserved reply correlation in reply dispatcher and added unit test.",
+      }),
+      "utf8",
+    );
+
+    // Tick #2 finishes #227002 -> opens PR #227099 -> and immediately picks next clean candidate #227003!
+    const tick2Res = await sidecar.handleRequest({
+      jsonrpc: "2.0",
+      id: 803,
+      method: "automation.tick",
+    });
+    const tick2Auto = (tick2Res.result as {
+      automation: {
+        activeIssueNumber: number | null;
+        stats: { openedPrCount: number; claimedCount: number };
+        openedPrs: Array<{ issueNumber: number; prNumber: number; prUrl: string }>;
+        operations: Array<{ issueNumber: number | null; stage: string; prNumber: number | null }>;
+      };
+    }).automation;
+    assert.equal(tick2Auto.stats.openedPrCount, 1);
+    assert.equal(tick2Auto.openedPrs[0]?.prNumber, 227099);
+    assert.equal(tick2Auto.openedPrs[0]?.issueNumber, 227002);
+    assert.ok(
+      tick2Auto.operations.some(
+        (op) => op.issueNumber === 227002 && op.stage === "pr_opened" && op.prNumber === 227099,
+      ),
+    );
+    const case227002 = store.getCase("openclaw/openclaw#227002");
+    assert.equal(case227002?.identity.caseRole, "authored_pr");
+    assert.equal(case227002?.prFacts.binding?.number, 227099);
+    assert.ok(
+      case227002?.turns.some((t) => /\[PR AÇILDI\]/.test(t.markdownReply)),
+      "Opened PR operation summary must also be appended directly onto the WorkCase card",
+    );
+    assert.equal(tick2Auto.activeIssueNumber, 227003);
+
+    // 4. Simulate 3rd-party PR #227105 appearing while OpenClaw coded #227003 -> Tick #3 MUST stop without opening duplicate PR!
+    raceOpenedDuring227003 = true;
+    await fs.writeFile(
+      path.join(tmp, "state", "handoffs", "session-issue-227003.json"),
+      JSON.stringify({
+        repo: "openclaw/openclaw",
+        issueNumber: 227003,
+        handoffId: "hoff_auto_227003",
+        turnId: "turn_auto_done_2",
+        turnNumber: 1,
+        phase: "settled",
+        worktreePath: wt227003,
+        lastReplySummary: "Fixed loader issue.",
+      }),
+      "utf8",
+    );
+
+    const prCreatesBeforeTick3 = executedCommands.filter(
+      (c) => c.file === "gh" && c.args[0] === "pr" && c.args[1] === "create",
+    ).length;
+
+    const tick3Res = await sidecar.handleRequest({
+      jsonrpc: "2.0",
+      id: 804,
+      method: "automation.tick",
+    });
+    const tick3Auto = (tick3Res.result as {
+      automation: {
+        stats: { openedPrCount: number };
+        operations: Array<{ issueNumber: number | null; stage: string; summary: string }>;
+      };
+    }).automation;
+
+    const prCreatesAfterTick3 = executedCommands.filter(
+      (c) => c.file === "gh" && c.args[0] === "pr" && c.args[1] === "create",
+    ).length;
+    assert.equal(prCreatesAfterTick3, prCreatesBeforeTick3, "Must NOT open duplicate PR when race is lost during coding");
+    assert.equal(tick3Auto.stats.openedPrCount, 1);
+    assert.ok(
+      tick3Auto.operations.some(
+        (op) => op.issueNumber === 227003 && op.stage === "stopped" && /PR #227105/.test(op.summary),
+      ),
+    );
+    const case227003 = store.getCase("openclaw/openclaw#227003");
+    assert.ok(case227003?.turns.some((t) => /\[DURDURULDU\]/.test(t.markdownReply)));
+
+    // 5. Disable automation cleanly
+    const disableRes = await sidecar.handleRequest({
+      jsonrpc: "2.0",
+      id: 805,
+      method: "automation.set",
+      params: { enabled: false },
+    });
+    const disabledAuto = (disableRes.result as { automation: { enabled: boolean } }).automation;
+    assert.equal(disabledAuto.enabled, false);
+    pilot.stop();
+    store.close();
   } finally {
     await fs.rm(tmp, { recursive: true, force: true });
   }

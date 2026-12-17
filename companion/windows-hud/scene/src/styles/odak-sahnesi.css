@@ -519,6 +519,11 @@ a:hover {
   text-underline-offset: 4px;
 }
 
+.ds-link-auto[data-active="true"] {
+  color: var(--stamp-ok);
+  font-weight: 700;
+}
+
 .ds-btn {
   display: inline-flex;
   align-items: center;
@@ -539,6 +544,20 @@ a:hover {
 .ds-btn-strong {
   border-color: var(--rule-strong);
   font-weight: 600;
+}
+
+.ds-btn-signal {
+  background-color: var(--cta-solid);
+  background-image: var(--cta-bg);
+  color: var(--signal-ink);
+  border-color: transparent;
+  font-weight: 700;
+  box-shadow: var(--cta-shadow);
+}
+
+.ds-btn-signal:hover:not(:disabled) {
+  background-color: var(--signal-hover);
+  background-image: none;
 }
 
 /* ----- Ana Gövde Izgarası ----- */
@@ -1719,6 +1738,71 @@ a:hover {
   gap: 8px;
 }
 
+.ds-auto-panel {
+  max-width: 820px;
+}
+
+.ds-auto-controls {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.ds-auto-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1 1 280px;
+}
+
+.ds-auto-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ds-auto-note {
+  margin: 0;
+  line-height: 1.45;
+}
+
+.ds-auto-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.ds-app[data-layout="compact"] .ds-auto-stats {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.ds-auto-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+
+.ds-auto-stat strong {
+  font-size: 16px;
+  color: var(--ink);
+}
+
+.ds-auto-section {
+  border-top: 1px solid var(--rule);
+}
+
+.ds-auto-ledger {
+  max-height: 300px;
+  overflow-y: auto;
+}
+
 /* =========================================================================
    10) NATIVE <dialog> MODALS & TOAST
    ========================================================================= */
@@ -1893,6 +1977,7 @@ a:hover {
   }
 
   .ds-cta,
+  .ds-btn-signal,
   .ds-case[aria-current="true"] {
     background: Highlight;
     color: HighlightText;

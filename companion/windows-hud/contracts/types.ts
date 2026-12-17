@@ -401,6 +401,65 @@ export interface SurfaceDiscoverySnapshot {
   analysisError: string | null;
 }
 
+export type AutomationOperationStage =
+  | "sweep"
+  | "claimed"
+  | "working"
+  | "verifying"
+  | "pr_opened"
+  | "skipped"
+  | "stopped"
+  | "error";
+
+export interface AutomationOperationEntry {
+  operationId: string;
+  timestamp: string;
+  caseKey: string | null;
+  repo: string;
+  issueNumber: number | null;
+  issueTitle: string | null;
+  stage: AutomationOperationStage;
+  stageLabel: string;
+  summary: string;
+  prNumber: number | null;
+  prUrl: string | null;
+  agentLabel: string | null;
+}
+
+export interface AutomationOpenedPrEntry {
+  repo: string;
+  issueNumber: number;
+  issueTitle: string;
+  prNumber: number;
+  prUrl: string;
+  branch: string;
+  headSha: string;
+  openedAt: string;
+  agentLabel: string;
+}
+
+export interface AutomationStatusView {
+  enabled: boolean;
+  targetAgentId: string;
+  targetAgentLabel: string;
+  intervalSec: number;
+  sessionStartedAt: string | null;
+  lastTickAt: string | null;
+  nextTickAt: string | null;
+  tickInProgress: boolean;
+  activeCaseKey: string | null;
+  activeIssueNumber: number | null;
+  currentPhaseSummary: string;
+  stats: {
+    sweepsCount: number;
+    claimedCount: number;
+    openedPrCount: number;
+    skippedOrStoppedCount: number;
+  };
+  openedPrs: AutomationOpenedPrEntry[];
+  operations: AutomationOperationEntry[];
+}
+
 export type CaseVerdictTone = "err" | "warn" | "ok" | "rev" | "run" | "sig";
 
 export interface CaseVerdictView {

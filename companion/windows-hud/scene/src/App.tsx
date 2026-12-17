@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type {
   ActionId,
   ActionReceipt,
+  AutomationStatusView,
   CaseRole,
   DetectedAgentTargetView,
   IntentMessage,
@@ -10,6 +11,7 @@ import type {
   SurfaceDiscoverySnapshot,
   WorkCaseView,
 } from "../../contracts/types.ts";
+import { CaseAutomationOperationsCard } from "./components/AutomationPanel.tsx";
 import { ConsultationDrawerContent } from "./components/ConsultationDrawer.tsx";
 import { FocusDialog } from "./components/FocusDialog.tsx";
 import { Icon } from "./components/Icon.tsx";
@@ -141,7 +143,10 @@ export function App(): JSX.Element {
   const [cases, setCases] = useState<WorkCaseView[]>([]);
   const [agentTargets, setAgentTargets] = useState<DetectedAgentTargetView[]>([]);
   const [discovery, setDiscovery] = useState<SurfaceDiscoverySnapshot | null>(null);
+  const [automation, setAutomation] = useState<AutomationStatusView | null>(null);
   const [discoveryOpen, setDiscoveryOpen] = useState(false);
+  const seenAutoPrsRef = useRef<Set<number>>(new Set());
+  const autoPrBootstrappedRef = useRef<boolean>(false);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [layoutMode, setLayoutMode] = useState<LayoutMode>(() =>
     typeof window !== "undefined" && window.innerWidth < 760 ? "compact" : "wide",
@@ -170,7 +175,7 @@ export function App(): JSX.Element {
   const [closureModalOpen, setClosureModalOpen] = useState(false);
 
   const [agentPicker, setAgentPicker] = useState<AgentPickerState | null>(null);
-  const [chosenAgentId, setChosenAgentId] = useState<string>("win-codex");
+  const [chosenAgentId, setChosenAgentId] = useState<string>("wsl-openclaw:codex");
   const [pickerPromptText, setPickerPromptText] = useState<string>("");
   const [pickerPostClaim, setPickerPostClaim] = useState<boolean>(false);
   const [pickerAnalysisOnly, setPickerAnalysisOnly] = useState<boolean>(false);
@@ -258,15 +263,38 @@ export function App(): JSX.Element {
         const incoming = msg.payload.cases ?? [];
         setCases(incoming);
         if (Array.isArray(msg.payload.agentTargets)) {
-          setAgentTargets(msg.payload.agentTargets);
-          setChosenAgentId((prev) =>
-            msg.payload.agentTargets!.some((a) => a.id === prev)
-              ? prev
-              : (msg.payload.agentTargets![0]?.id ?? "antigravity-ide"),
-          );
+          const targets = msg.payload.agentTargets;
+          setAgentTargets(targets);
+          setChosenAgentId((prev) => {
+            if (targets.some((a) => a.id === prev)) return prev;
+            const firstOpenClaw = targets.find((a) => a.ready && a.id.includes("openclaw"));
+            return firstOpenClaw?.id ?? targets[0]?.id ?? "wsl-openclaw:codex";
+          });
         }
         if (msg.payload.discovery !== undefined) {
           setDiscovery(msg.payload.discovery ?? null);
+        }
+        if (msg.payload.automation !== undefined) {
+          const nextAuto = msg.payload.automation ?? null;
+          setAutomation(nextAuto);
+          if (nextAuto) {
+            if (!autoPrBootstrappedRef.current) {
+              for (const pr of nextAuto.openedPrs) {
+                seenAutoPrsRef.current.add(pr.prNumber);
+              }
+              autoPrBootstrappedRef.current = true;
+            } else {
+              for (const pr of nextAuto.openedPrs) {
+                if (!seenAutoPrsRef.current.has(pr.prNumber)) {
+                  seenAutoPrsRef.current.add(pr.prNumber);
+                  showToast(
+                    "ok",
+                    `Otomasyon yeni PR açtı: PR #${pr.prNumber} (#${pr.issueNumber} — ${pr.issueTitle})`,
+                  );
+                }
+              }
+            }
+          }
         }
         if (msg.payload.layoutMode) {
           setLayoutMode(msg.payload.layoutMode);
@@ -399,14 +427,24 @@ export function App(): JSX.Element {
 
   useEffect(() => {
     if (!bridge.isNativeHost) return;
-    const hasBackgroundWork = waitingCount > 0 || Boolean(discovery?.analysisRunning);
+    const autoActive = Boolean(automation?.enabled) || Boolean(automation?.tickInProgress);
+    const hasBackgroundWork =
+      waitingCount > 0 || Boolean(discovery?.analysisRunning) || autoActive;
     if (!hasBackgroundWork) return;
-    const intervalMs = startingCount > 0 ? 2_000 : 4_500;
+    const intervalMs = startingCount > 0 ? 2_000 : autoActive ? 3_000 : 4_500;
     const timer = window.setInterval(() => {
       bridge.send({ type: "cases.refresh", includeArchived, liveSweep: false, silent: true });
     }, intervalMs);
     return () => window.clearInterval(timer);
-  }, [bridge, waitingCount, startingCount, discovery?.analysisRunning, includeArchived]);
+  }, [
+    bridge,
+    waitingCount,
+    startingCount,
+    discovery?.analysisRunning,
+    automation?.enabled,
+    automation?.tickInProgress,
+    includeArchived,
+  ]);
 
   useEffect(() => {
     if (!bridge.isNativeHost) return;
@@ -642,6 +680,29 @@ export function App(): JSX.Element {
         <div className="ds-topbar-tools">
           <button
             type="button"
+            className="ds-link ds-link-auto"
+            data-active={automation?.enabled ? "true" : "false"}
+            aria-pressed={discoveryOpen}
+            title={
+              automation?.enabled
+                ? `Otomasyon açık (${automation.targetAgentLabel}) — ${automation.currentPhaseSummary}`
+                : "60 sn'lik uçtan uca Otomasyon Pilotu'nu ve işlem özetini aç"
+            }
+            onClick={() => setDiscoveryOpen(true)}
+          >
+            <span>
+              {automation?.enabled
+                ? `● Otomasyon AÇIK${
+                    automation.stats.openedPrCount > 0
+                      ? ` · ${automation.stats.openedPrCount} PR`
+                      : ""
+                  }`
+                : "○ Otomasyon"}
+            </span>
+          </button>
+
+          <button
+            type="button"
             className="ds-link"
             aria-pressed={discoveryOpen}
             onClick={() => setDiscoveryOpen((v) => !v)}
@@ -873,6 +934,8 @@ export function App(): JSX.Element {
         {discoveryOpen ? (
           <SurfaceDiscoveryPane
             discovery={discovery}
+            automation={automation}
+            agentTargets={agentTargets}
             busy={visualBusy}
             sweepInProgress={sweepInProgress}
             activeIssueNumbers={activeIssueNumbers}
@@ -895,14 +958,47 @@ export function App(): JSX.Element {
               showToast("ok", "Açık issue ve PR durumları GitHub üzerinden yeniden doğrulanıyor…");
               bridge.send({ type: "cases.refresh", includeArchived, liveSweep: true });
             }}
+            onToggleAutomation={(enabled, targetAgentId) => {
+              beginFlight();
+              showToast(
+                "ok",
+                enabled
+                  ? "Otomasyon Pilotu başlatıldı — her 60 sn temiz adaylar taranacak."
+                  : "Otomasyon Pilotu durduruldu.",
+              );
+              bridge.send({
+                type: "automation.set",
+                enabled,
+                targetAgentId,
+                intervalSec: 60,
+              });
+            }}
+            onChangeAutomationAgent={(targetAgentId) => {
+              bridge.send({
+                type: "automation.set",
+                enabled: Boolean(automation?.enabled),
+                targetAgentId,
+                intervalSec: automation?.intervalSec ?? 60,
+              });
+            }}
+            onRunAutomationTick={() => {
+              beginFlight();
+              showToast("ok", "Otomasyon tarama döngüsü çalıştırılıyor…");
+              bridge.send({ type: "automation.tick" });
+            }}
             onCloseDiscovery={() => setDiscoveryOpen(false)}
             onAnalyzeTopic={(topic) => {
               bridge.send({ type: "surface.analyze", topic, agent: "auto" });
               showToast("ok", `"${topic}" yüzeyi için analiz arka planda başlatıldı…`);
             }}
             onPickIssueToStart={(pick) => {
+              const defaultOpenClaw =
+                agentTargets.find((t) => t.ready && t.id.includes("openclaw"))?.id ??
+                agentTargets[0]?.id ??
+                "wsl-openclaw:codex";
+              setChosenAgentId(defaultOpenClaw);
               setPickerPromptText(pick.suggestedPrompt ?? "");
-              setPickerPostClaim(false);
+              setPickerPostClaim(!pick.allowAnalysisOnly);
               setPickerAnalysisOnly(Boolean(pick.allowAnalysisOnly));
               setAgentPicker({
                 kind: "surface_issue",
@@ -1061,6 +1157,14 @@ export function App(): JSX.Element {
 
             {/* LAYER 4A: Scrollable Turn History + Polymorphic TurnResponseHandler */}
             <div className="ds-scroll">
+              <CaseAutomationOperationsCard
+                automation={automation}
+                caseKey={activeCase.identity.caseKey}
+                issueNumber={activeCase.identity.number}
+                prNumber={activeCase.prFacts.binding?.number ?? null}
+                onOpenAutomationPilot={() => setDiscoveryOpen(true)}
+              />
+
               {activeCase.turns.length > 0 ? (
                 <div className="ds-turn-list" aria-label="Oturum tur geçmişi">
                   {activeCase.turns.map((turn) => (

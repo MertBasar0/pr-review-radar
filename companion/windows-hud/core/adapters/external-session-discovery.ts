@@ -179,16 +179,23 @@ export class ExternalSessionDiscovery {
       }
     }
 
-    // Sort preferred daily drivers first (Windows Codex, Claude Code, WSL Codex, OpenClaw)
+    // Sort preferred daily drivers first: OpenClaw clawhandoff workers #1, then Codex & Claude
     const rank = (id: string): number => {
-      if (id === "win-codex") return 1;
-      if (id === "wsl-claude") return 2;
-      if (id === "wsl-codex") return 3;
-      if (id === "win-openclaw") return 4;
-      if (id.startsWith("wsl-openclaw")) return 5;
+      if (id === "wsl-openclaw:codex") return 1;
+      if (id === "wsl-openclaw:opus") return 2;
+      if (id === "wsl-openclaw:main") return 3;
+      if (id.startsWith("wsl-openclaw")) return 4;
+      if (id === "win-openclaw") return 5;
+      if (id === "win-codex") return 6;
+      if (id === "wsl-claude") return 7;
+      if (id === "wsl-codex") return 8;
+      if (id === "wsl-gemini") return 9;
       return 10;
     };
-    targets.sort((a, b) => rank(a.id) - rank(b.id));
+    targets.sort((a, b) => {
+      if (a.ready !== b.ready) return a.ready ? -1 : 1;
+      return rank(a.id) - rank(b.id);
+    });
 
     // Always append explicit Antigravity / External IDE handoff mode
     targets.push({

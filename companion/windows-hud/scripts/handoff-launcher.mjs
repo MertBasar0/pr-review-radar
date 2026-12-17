@@ -459,7 +459,7 @@ export async function verifyIssueStillUnclaimed(
     "--repo",
     repo,
     "--json",
-    "number,title,url,state,labels,body,comments,assignees",
+    "number,title,url,state,author,labels,body,comments,assignees",
   ]);
   const issue = JSON.parse(issueJson);
   if (String(issue?.state ?? "").toUpperCase() !== "OPEN") {
@@ -482,6 +482,18 @@ export async function verifyIssueStillUnclaimed(
     .find((login) => login && normalizeHandle(login) !== viewer);
   if (foreignAssignee && !overrideClaimCheck) {
     return { ok: false, reason: `Issue #${issueNumber} @${foreignAssignee} kişisine atanmış.` };
+  }
+  const issueAuthor = normalizeHandle(issue?.author?.login);
+  if (
+    !overrideClaimCheck &&
+    !allowAnalysisOnly &&
+    issueAuthor !== viewer &&
+    isClaimComment(issue?.body ?? "")
+  ) {
+    return {
+      ok: false,
+      reason: `Issue #${issueNumber} gövdesinde yazar kendi PR/çözüm hazırlığını belirtmiş — yarış çakışmasını önlemek için durduruldu.`,
+    };
   }
   const ACTIVE_CLAIM_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
   const nowMs = Date.now();

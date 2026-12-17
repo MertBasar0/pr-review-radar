@@ -28,6 +28,9 @@ internal sealed class SidecarSupervisor : IAsyncDisposable
         "surface.get",
         "surface.analyze",
         "surface.startIssue",
+        "automation.get",
+        "automation.set",
+        "automation.tick",
     };
 
     private readonly HostOptions _options;
@@ -118,7 +121,8 @@ internal sealed class SidecarSupervisor : IAsyncDisposable
 
             int timeoutSeconds = method switch
             {
-                "intent.dispatch" or "surface.startIssue" => 120,
+                "automation.tick" => 240,
+                "intent.dispatch" or "surface.startIssue" or "automation.set" => 120,
                 "radar.sweep" => 90,
                 _ => 25,
             };

@@ -1,11 +1,14 @@
 import type { JSX } from "preact";
 import { useState } from "preact/hooks";
 import type {
+  AutomationStatusView,
   CandidateIssueView,
+  DetectedAgentTargetView,
   SurfaceDiscoverySnapshot,
   SurfaceOpenIssueView,
   SurfaceOpportunityView,
 } from "../../../contracts/types.ts";
+import { AutomationPanel } from "./AutomationPanel.tsx";
 
 export interface SurfaceIssuePick {
   repo: string;
@@ -18,6 +21,8 @@ export interface SurfaceIssuePick {
 
 export interface SurfaceDiscoveryPaneProps {
   discovery: SurfaceDiscoverySnapshot | null;
+  automation: AutomationStatusView | null;
+  agentTargets: DetectedAgentTargetView[];
   busy: boolean;
   sweepInProgress: boolean;
   activeIssueNumbers: ReadonlySet<number>;
@@ -25,6 +30,9 @@ export interface SurfaceDiscoveryPaneProps {
   onRefreshDiscovery: () => void;
   onAnalyzeTopic: (topic: string) => void;
   onPickIssueToStart: (pick: SurfaceIssuePick) => void;
+  onToggleAutomation: (enabled: boolean, targetAgentId: string) => void;
+  onChangeAutomationAgent: (targetAgentId: string) => void;
+  onRunAutomationTick: () => void;
   onCloseDiscovery: () => void;
 }
 
@@ -41,6 +49,8 @@ function formatShortClock(iso?: string | null): string | null {
 
 export function SurfaceDiscoveryPane({
   discovery,
+  automation,
+  agentTargets,
   busy,
   sweepInProgress,
   activeIssueNumbers,
@@ -48,6 +58,9 @@ export function SurfaceDiscoveryPane({
   onRefreshDiscovery,
   onAnalyzeTopic,
   onPickIssueToStart,
+  onToggleAutomation,
+  onChangeAutomationAgent,
+  onRunAutomationTick,
   onCloseDiscovery,
 }: SurfaceDiscoveryPaneProps): JSX.Element {
   const brief = discovery?.brief ?? null;
@@ -88,7 +101,18 @@ export function SurfaceDiscoveryPane({
           </div>
         </div>
 
-        <h1>Hedef yüzeylerde açık fırsatlar</h1>
+        <h1>Otomasyon pilotu ve hedef yüzey fırsatları</h1>
+
+        <AutomationPanel
+          automation={automation}
+          agentTargets={agentTargets}
+          busy={busy}
+          activeIssueNumbers={activeIssueNumbers}
+          onToggleAutomation={onToggleAutomation}
+          onChangeTargetAgent={onChangeAutomationAgent}
+          onRunTickNow={onRunAutomationTick}
+          onOpenCaseByNumber={onOpenExistingIssue}
+        />
 
         <form className="ds-discovery-form" onSubmit={handleAnalyzeSubmit}>
           <label htmlFor="surface-topic-input" className="sr-only">

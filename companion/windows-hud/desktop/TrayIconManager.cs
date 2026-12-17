@@ -100,6 +100,14 @@ internal sealed class TrayIconManager : IDisposable
         _notifyIcon.Text = raw.Length <= 63 ? raw : raw[..63];
     }
 
+    public void ShowBalloonNotification(string title, string body)
+    {
+        if (_disposed || string.IsNullOrWhiteSpace(body)) return;
+        string safeTitle = string.IsNullOrWhiteSpace(title) ? "PR Radar · Odak Sahnesi" : title;
+        string safeBody = body.Length <= 240 ? body : body[..240];
+        _notifyIcon.ShowBalloonTip(8000, safeTitle, safeBody, ToolTipIcon.Info);
+    }
+
     public void Dispose()
     {
         if (_disposed) return;

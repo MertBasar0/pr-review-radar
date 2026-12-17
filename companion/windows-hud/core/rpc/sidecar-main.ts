@@ -1,6 +1,7 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { AutomationPilot } from "../adapters/automation-pilot.ts";
 import { ExternalSessionDiscovery } from "../adapters/external-session-discovery.ts";
 import { LiveMutationAdapter } from "../adapters/live-mutation-adapter.ts";
 import { LiveRadarSweepAdapter } from "../adapters/live-radar-sweep-adapter.ts";
@@ -63,6 +64,14 @@ const radarSweepAdapter = new LiveRadarSweepAdapter({
   hudRoot,
   stateSourceRoot: syncSource ?? hudRoot,
 });
+const automationPilot = new AutomationPilot({
+  hudRoot,
+  stateSourceRoot: syncSource ?? hudRoot,
+  store,
+  surfaceAdapter,
+  radarSweepAdapter,
+  sessionDiscovery,
+});
 
 const sidecar = new OdakSahnesiSidecar(store, arbitrator, {
   liveAdapter,
@@ -70,10 +79,12 @@ const sidecar = new OdakSahnesiSidecar(store, arbitrator, {
   sessionDiscovery,
   surfaceAdapter,
   radarSweepAdapter,
+  automationPilot,
 });
 const rl = sidecar.attachStdio(process.stdin, process.stdout);
 
 const shutdown = () => {
+  automationPilot.stop();
   rl.close();
   store.close();
 };

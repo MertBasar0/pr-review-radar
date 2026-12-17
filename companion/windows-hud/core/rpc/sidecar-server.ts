@@ -1,12 +1,14 @@
 import readline from "node:readline";
 import type { Readable, Writable } from "node:stream";
 import type {
+  AutomationStatusView,
   DetectedAgentTargetView,
   IntentMessage,
   SurfaceDiscoverySnapshot,
   WorkCaseView,
 } from "../../contracts/types.ts";
 import { ALLOWED_INTENT_ACTIONS, canonicalCaseKey } from "../../contracts/types.ts";
+import type { AutomationPilot } from "../adapters/automation-pilot.ts";
 import { ExternalSessionDiscovery } from "../adapters/external-session-discovery.ts";
 import type { LiveMutationAdapter } from "../adapters/live-mutation-adapter.ts";
 import type {
@@ -42,6 +44,9 @@ const ALLOWED_RPC_METHODS: ReadonlySet<string> = new Set([
   "surface.get",
   "surface.analyze",
   "surface.startIssue",
+  "automation.get",
+  "automation.set",
+  "automation.tick",
   "ping",
 ]);
 
@@ -58,6 +63,7 @@ export class OdakSahnesiSidecar {
   readonly sessionDiscovery: ExternalSessionDiscovery | null;
   readonly surfaceAdapter: SurfaceDiscoveryAdapter | null;
   readonly radarSweepAdapter: LiveRadarSweepAdapter | null;
+  readonly automationPilot: AutomationPilot | null;
 
   constructor(
     store: WorkCaseStore,
@@ -68,6 +74,7 @@ export class OdakSahnesiSidecar {
       sessionDiscovery?: ExternalSessionDiscovery | null;
       surfaceAdapter?: SurfaceDiscoveryAdapter | null;
       radarSweepAdapter?: LiveRadarSweepAdapter | null;
+      automationPilot?: AutomationPilot | null;
     } = {},
   ) {
     this.store = store;
@@ -77,6 +84,7 @@ export class OdakSahnesiSidecar {
     this.sessionDiscovery = opts.sessionDiscovery ?? null;
     this.surfaceAdapter = opts.surfaceAdapter ?? null;
     this.radarSweepAdapter = opts.radarSweepAdapter ?? null;
+    this.automationPilot = opts.automationPilot ?? null;
     if (this.liveAdapter?.agentBridge) {
       this.liveAdapter.agentBridge.setAsyncCaseUpdateListener((updatedWork) => {
         try {
@@ -96,6 +104,7 @@ export class OdakSahnesiSidecar {
   private async readAuxState(): Promise<{
     agentTargets: DetectedAgentTargetView[];
     discovery: SurfaceDiscoverySnapshot | null;
+    automation: AutomationStatusView | null;
   }> {
     const [agentTargets, discovery] = await Promise.all([
       this.sessionDiscovery
@@ -105,7 +114,8 @@ export class OdakSahnesiSidecar {
         : Promise.resolve([]),
       this.surfaceAdapter ? this.surfaceAdapter.readSnapshot() : Promise.resolve(null),
     ]);
-    return { agentTargets, discovery };
+    const automation = this.automationPilot ? this.automationPilot.getStatus() : null;
+    return { agentTargets, discovery, automation };
   }
 
   async handleRequest(req: RpcRequest): Promise<RpcResponse> {
@@ -147,6 +157,7 @@ export class OdakSahnesiSidecar {
             cases: views,
             agentTargets: aux.agentTargets,
             discovery: aux.discovery,
+            automation: aux.automation,
             lastSweepAt,
             sweepInProgress: this.radarSweepAdapter?.isSweeping() ?? false,
           },
@@ -203,10 +214,51 @@ export class OdakSahnesiSidecar {
             cases: views,
             agentTargets: aux.agentTargets,
             discovery: aux.discovery,
+            automation: aux.automation,
             lastSweepAt: sweepResult.sweptAt,
             sweepInProgress: false,
           },
         };
+      }
+
+      if (req.method === "automation.get") {
+        return {
+          jsonrpc: "2.0",
+          id,
+          result: {
+            ok: true,
+            automation: this.automationPilot ? this.automationPilot.getStatus() : null,
+          },
+        };
+      }
+
+      if (req.method === "automation.set") {
+        if (!this.automationPilot) {
+          throw Object.assign(new Error("Otomasyon pilotu yapılandırılmamış."), {
+            code: "AUTOMATION_UNAVAILABLE",
+          });
+        }
+        const automation = await this.automationPilot.configure({
+          enabled: Boolean(req.params?.enabled),
+          ...(req.params?.targetAgentId
+            ? { targetAgentId: String(req.params.targetAgentId) }
+            : {}),
+          ...(req.params?.intervalSec !== undefined
+            ? { intervalSec: Number(req.params.intervalSec) }
+            : {}),
+          runImmediateTick: req.params?.runImmediateTick !== false,
+        });
+        return { jsonrpc: "2.0", id, result: { ok: true, automation } };
+      }
+
+      if (req.method === "automation.tick") {
+        if (!this.automationPilot) {
+          throw Object.assign(new Error("Otomasyon pilotu yapılandırılmamış."), {
+            code: "AUTOMATION_UNAVAILABLE",
+          });
+        }
+        const automation = await this.automationPilot.runTick();
+        return { jsonrpc: "2.0", id, result: { ok: true, automation } };
       }
 
       if (req.method === "surface.get") {

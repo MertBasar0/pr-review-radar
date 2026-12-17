@@ -26,6 +26,8 @@ internal sealed class MessageBroker
         "clipboard.writeText",
         "surface.analyze",
         "surface.startIssue",
+        "automation.set",
+        "automation.tick",
     };
 
     private static readonly HashSet<string> AllowedActionIds = new(StringComparer.Ordinal)
@@ -68,12 +70,14 @@ internal sealed class MessageBroker
     private readonly Action<string> _writeClipboard;
     private readonly Func<(string LayoutMode, double WidthDip, bool Topmost, bool HighContrast)> _readWindowMetrics;
     private readonly Action<int> _onYourTurnCountUpdated;
+    private readonly Action<string, string>? _onNativeNotification;
     private readonly bool _smokeTest;
 
     private string? _selectedCaseKey;
     private bool _includeArchived;
     private int _sweepRunningFlag;
     private string? _lastSweepAt;
+    private readonly HashSet<int> _notifiedAutoPrNumbers = new();
 
     public MessageBroker(
         SidecarSupervisor sidecar,
@@ -85,6 +89,7 @@ internal sealed class MessageBroker
         Action<string> writeClipboard,
         Func<(string LayoutMode, double WidthDip, bool Topmost, bool HighContrast)> readWindowMetrics,
         Action<int> onYourTurnCountUpdated,
+        Action<string, string>? onNativeNotification = null,
         bool smokeTest = false)
     {
         _sidecar = sidecar;
@@ -96,6 +101,7 @@ internal sealed class MessageBroker
         _writeClipboard = writeClipboard;
         _readWindowMetrics = readWindowMetrics;
         _onYourTurnCountUpdated = onYourTurnCountUpdated;
+        _onNativeNotification = onNativeNotification;
         _smokeTest = smokeTest;
     }
 
@@ -205,6 +211,14 @@ internal sealed class MessageBroker
 
             case "surface.startIssue":
                 await HandleSurfaceStartIssueAsync(root).ConfigureAwait(false);
+                break;
+
+            case "automation.set":
+                await HandleAutomationSetAsync(root).ConfigureAwait(false);
+                break;
+
+            case "automation.tick":
+                await HandleAutomationTickAsync().ConfigureAwait(false);
                 break;
         }
     }
@@ -316,6 +330,30 @@ internal sealed class MessageBroker
         JsonElement casesArray = resultEl.GetProperty("cases");
         JsonElement agentTargetsEl = resultEl.TryGetProperty("agentTargets", out JsonElement at) ? at : default;
         JsonElement discoveryEl = resultEl.TryGetProperty("discovery", out JsonElement ds) ? ds : default;
+        JsonElement automationEl = resultEl.TryGetProperty("automation", out JsonElement au) ? au : default;
+
+        if (!_smokeTest &&
+            automationEl.ValueKind == JsonValueKind.Object &&
+            automationEl.TryGetProperty("openedPrs", out JsonElement openedPrsEl) &&
+            openedPrsEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement prItem in openedPrsEl.EnumerateArray())
+            {
+                if (prItem.TryGetProperty("prNumber", out JsonElement prNumEl) &&
+                    prNumEl.TryGetInt32(out int prNum) &&
+                    prNum > 0 &&
+                    _notifiedAutoPrNumbers.Add(prNum))
+                {
+                    int issNum = prItem.TryGetProperty("issueNumber", out JsonElement inEl) && inEl.TryGetInt32(out int inn) ? inn : 0;
+                    string issTitle = prItem.TryGetProperty("issueTitle", out JsonElement itEl) && itEl.ValueKind == JsonValueKind.String
+                        ? (itEl.GetString() ?? string.Empty)
+                        : string.Empty;
+                    _onNativeNotification?.Invoke(
+                        "Odak Sahnesi · Otomasyon PR Açtı",
+                        $"PR #{prNum} (#{issNum}): {issTitle}");
+                }
+            }
+        }
         if (resultEl.TryGetProperty("lastSweepAt", out JsonElement lsEl) && lsEl.ValueKind == JsonValueKind.String)
         {
             _lastSweepAt = lsEl.GetString();
@@ -347,6 +385,7 @@ internal sealed class MessageBroker
                 cases = casesArray,
                 agentTargets = agentTargetsEl.ValueKind == JsonValueKind.Undefined ? (object?)null : agentTargetsEl,
                 discovery = discoveryEl.ValueKind == JsonValueKind.Undefined ? (object?)null : discoveryEl,
+                automation = automationEl.ValueKind == JsonValueKind.Undefined ? (object?)null : automationEl,
                 selectedCaseKey = _selectedCaseKey,
                 layoutMode = metrics.LayoutMode,
                 windowWidthDip = metrics.WidthDip,
@@ -573,6 +612,66 @@ internal sealed class MessageBroker
         catch (Exception ex)
         {
             PostIntentError("SURFACE_START_EXCEPTION", ex.Message);
+        }
+    }
+
+    private async Task HandleAutomationSetAsync(JsonElement root)
+    {
+        try
+        {
+            bool enabled = root.TryGetProperty("enabled", out JsonElement enEl) && enEl.ValueKind == JsonValueKind.True;
+            string? targetAgentId = root.TryGetProperty("targetAgentId", out JsonElement agEl) && agEl.ValueKind == JsonValueKind.String
+                ? agEl.GetString()
+                : null;
+            int? intervalSec = root.TryGetProperty("intervalSec", out JsonElement ivEl) && ivEl.TryGetInt32(out int parsedSec)
+                ? parsedSec
+                : null;
+
+            using JsonDocument rpcDoc = await _sidecar
+                .CallAsync("automation.set", new
+                {
+                    enabled,
+                    targetAgentId,
+                    intervalSec,
+                    runImmediateTick = true,
+                })
+                .ConfigureAwait(false);
+
+            if (rpcDoc.RootElement.TryGetProperty("error", out JsonElement errEl))
+            {
+                string msg = errEl.TryGetProperty("message", out JsonElement m) ? (m.GetString() ?? "Otomasyon ayarı güncellenemedi.") : "Otomasyon ayarı güncellenemedi.";
+                PostIntentError("AUTOMATION_SET_ERROR", msg);
+                return;
+            }
+
+            await BroadcastFullStateAsync(resync: false).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            PostIntentError("AUTOMATION_SET_EXCEPTION", ex.Message);
+        }
+    }
+
+    private async Task HandleAutomationTickAsync()
+    {
+        try
+        {
+            using JsonDocument rpcDoc = await _sidecar
+                .CallAsync("automation.tick", new { })
+                .ConfigureAwait(false);
+
+            if (rpcDoc.RootElement.TryGetProperty("error", out JsonElement errEl))
+            {
+                string msg = errEl.TryGetProperty("message", out JsonElement m) ? (m.GetString() ?? "Otomasyon döngüsü başarısız oldu.") : "Otomasyon döngüsü başarısız oldu.";
+                PostIntentError("AUTOMATION_TICK_ERROR", msg);
+                return;
+            }
+
+            await BroadcastFullStateAsync(resync: true).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            PostIntentError("AUTOMATION_TICK_EXCEPTION", ex.Message);
         }
     }
 

@@ -1,5 +1,6 @@
 import type {
   ActionReceipt,
+  AutomationStatusView,
   DetectedAgentTargetView,
   IntentMessage,
   SurfaceDiscoverySnapshot,
@@ -21,6 +22,7 @@ export interface HostStatePayload {
   cases: WorkCaseView[];
   agentTargets?: DetectedAgentTargetView[] | null;
   discovery?: SurfaceDiscoverySnapshot | null;
+  automation?: AutomationStatusView | null;
   selectedCaseKey?: string | null;
   layoutMode?: LayoutMode;
   windowWidthDip?: number;
@@ -54,6 +56,13 @@ export type SceneToHostEnvelope =
       overrideClaimCheck?: boolean;
       messageText?: string;
     }
+  | {
+      type: "automation.set";
+      enabled: boolean;
+      targetAgentId?: string;
+      intervalSec?: number;
+    }
+  | { type: "automation.tick" }
   | { type: "window.setLayoutMode"; mode: LayoutMode | "toggle" }
   | { type: "window.setTheme"; theme: HostThemeId }
   | { type: "window.setTopmost"; topmost: boolean }
@@ -154,6 +163,27 @@ export function createHostBridgeClient(): HostBridgeClient {
   let layoutMode: LayoutMode =
     typeof window !== "undefined" && window.innerWidth < 760 ? "compact" : "wide";
   let topmost = true;
+  let demoAutomation: AutomationStatusView = {
+    enabled: false,
+    targetAgentId: "wsl-openclaw:codex",
+    targetAgentLabel: "OpenClaw · GPT-5.5 Codex · gpt-5.6-sol",
+    intervalSec: 60,
+    sessionStartedAt: null,
+    lastTickAt: null,
+    nextTickAt: null,
+    tickInProgress: false,
+    activeCaseKey: null,
+    activeIssueNumber: null,
+    currentPhaseSummary: "Otomasyon kapalı.",
+    stats: {
+      sweepsCount: 0,
+      claimedCount: 0,
+      openedPrCount: 0,
+      skippedOrStoppedCount: 0,
+    },
+    openedPrs: [],
+    operations: [],
+  };
   const listeners = new Set<(msg: HostToSceneEnvelope) => void>();
 
   const emit = (msg: HostToSceneEnvelope) => {
@@ -182,6 +212,7 @@ export function createHostBridgeClient(): HostBridgeClient {
             type: "host.state",
             payload: {
               cases: projectAll(),
+              automation: demoAutomation,
               layoutMode,
               windowWidthDip: typeof window !== "undefined" ? window.innerWidth : 1160,
               topmost,
@@ -231,6 +262,54 @@ export function createHostBridgeClient(): HostBridgeClient {
         return;
       }
 
+      if (msg.type === "automation.set" || msg.type === "automation.tick") {
+        const nowIso = new Date().toISOString();
+        if (msg.type === "automation.set") {
+          demoAutomation = {
+            ...demoAutomation,
+            enabled: msg.enabled,
+            targetAgentId: msg.targetAgentId ?? demoAutomation.targetAgentId,
+            intervalSec: msg.intervalSec ?? demoAutomation.intervalSec,
+            sessionStartedAt: msg.enabled ? nowIso : demoAutomation.sessionStartedAt,
+            lastTickAt: nowIso,
+            currentPhaseSummary: msg.enabled
+              ? "Demo otomasyon açık — her 60 sn temiz aday taraması aktif."
+              : "Otomasyon kullanıcı tarafından durduruldu.",
+            operations: [
+              {
+                operationId: `demo_op_${Date.now()}`,
+                timestamp: nowIso,
+                caseKey: null,
+                repo: "openclaw/openclaw",
+                issueNumber: null,
+                issueTitle: null,
+                stage: msg.enabled ? "sweep" : "stopped",
+                stageLabel: msg.enabled ? "TARAMA" : "DURDURULDU",
+                summary: msg.enabled
+                  ? `Otomasyon başlatıldı (${demoAutomation.targetAgentLabel}).`
+                  : "Otomasyon durduruldu.",
+                prNumber: null,
+                prUrl: null,
+                agentLabel: demoAutomation.targetAgentLabel,
+              },
+              ...demoAutomation.operations,
+            ],
+          };
+        }
+        emit({
+          type: "host.state",
+          payload: {
+            cases: projectAll(),
+            automation: demoAutomation,
+            layoutMode,
+            topmost,
+            sidecarHealthy: true,
+            includeArchived,
+          },
+        });
+        return;
+      }
+
       if (msg.type === "intent.dispatch") {
         const work = demoMap.get(msg.intent.caseKey);
         if (!work) {
@@ -255,6 +334,7 @@ export function createHostBridgeClient(): HostBridgeClient {
             type: "host.state",
             payload: {
               cases: projectAll(),
+              automation: demoAutomation,
               layoutMode,
               topmost,
               sidecarHealthy: true,
