@@ -185,7 +185,10 @@ export function App(): JSX.Element {
     if (toastTimerRef.current !== null) {
       window.clearTimeout(toastTimerRef.current);
     }
-    toastTimerRef.current = window.setTimeout(() => setToast(null), 4500);
+    toastTimerRef.current = window.setTimeout(
+      () => setToast(null),
+      kind === "err" ? 12_000 : 5_000,
+    );
   };
 
   const beginFlight = () => {
@@ -379,7 +382,16 @@ export function App(): JSX.Element {
 
   const yourTurnCount = cases.filter((c) => c.urgency === "your_turn").length;
   const waitingCount = cases.filter((c) => c.urgency === "waiting").length;
+  const startingCount = cases.filter((c) => c.verdict?.stamp === "BAŞLATILIYOR").length;
   const totalPausedCount = cases.reduce((acc, c) => acc + c.pausedOwners.length, 0);
+  const activeIssueNumbers = useMemo(() => {
+    const nums = new Set<number>();
+    for (const c of cases) {
+      nums.add(c.identity.number);
+      if (c.prFacts.binding?.number) nums.add(c.prFacts.binding.number);
+    }
+    return nums;
+  }, [cases]);
   const discoveryTotalCount =
     (discovery?.candidates.length ?? 0) + (discovery?.brief?.openIssues.length ?? 0);
 
@@ -387,11 +399,12 @@ export function App(): JSX.Element {
     if (!bridge.isNativeHost) return;
     const hasBackgroundWork = waitingCount > 0 || Boolean(discovery?.analysisRunning);
     if (!hasBackgroundWork) return;
+    const intervalMs = startingCount > 0 ? 2_000 : 4_500;
     const timer = window.setInterval(() => {
       bridge.send({ type: "cases.refresh", includeArchived, liveSweep: false, silent: true });
-    }, 4_500);
+    }, intervalMs);
     return () => window.clearInterval(timer);
-  }, [bridge, waitingCount, discovery?.analysisRunning, includeArchived]);
+  }, [bridge, waitingCount, startingCount, discovery?.analysisRunning, includeArchived]);
 
   useEffect(() => {
     if (!bridge.isNativeHost) return;
@@ -857,6 +870,21 @@ export function App(): JSX.Element {
             discovery={discovery}
             busy={visualBusy}
             sweepInProgress={sweepInProgress}
+            activeIssueNumbers={activeIssueNumbers}
+            onOpenExistingIssue={(issueNumber) => {
+              const hit = cases.find(
+                (c) =>
+                  c.identity.number === issueNumber ||
+                  c.prFacts.binding?.number === issueNumber,
+              );
+              if (hit) {
+                setRoleFilter("all");
+                setSearchQuery("");
+                setSelectedKey(hit.identity.caseKey);
+                setDiscoveryOpen(false);
+                bridge.send({ type: "cases.select", caseKey: hit.identity.caseKey });
+              }
+            }}
             onRefreshDiscovery={() => {
               setSweepInProgress(true);
               showToast("ok", "Açık issue ve PR durumları GitHub üzerinden yeniden doğrulanıyor…");
@@ -1427,8 +1455,14 @@ export function App(): JSX.Element {
                 if (!agentPicker) return;
                 const current = agentPicker;
                 setAgentPicker(null);
+                const chosenTargetLabel =
+                  agentTargets.find((t) => t.id === chosenAgentId)?.label ?? chosenAgentId;
                 if (current.kind === "case_intent" && activeCase) {
                   beginFlight();
+                  showToast(
+                    "ok",
+                    `#${activeCase.identity.number} için ${chosenTargetLabel} oturumuna görev iletiliyor…`,
+                  );
                   bridge.send({
                     type: "intent.dispatch",
                     intent: {
@@ -1443,6 +1477,12 @@ export function App(): JSX.Element {
                   });
                 } else if (current.kind === "surface_issue") {
                   beginFlight();
+                  setRoleFilter("all");
+                  setSearchQuery("");
+                  showToast(
+                    "ok",
+                    `#${current.pick.issueNumber} için ${chosenTargetLabel} oturumu ve izole worktree hazırlanıyor…`,
+                  );
                   bridge.send({
                     type: "surface.startIssue",
                     intentId: nextIntentId("surface_start"),

@@ -116,7 +116,12 @@ internal sealed class SidecarSupervisor : IAsyncDisposable
                 _writeLock.Release();
             }
 
-            int timeoutSeconds = string.Equals(method, "radar.sweep", StringComparison.Ordinal) ? 75 : 20;
+            int timeoutSeconds = method switch
+            {
+                "intent.dispatch" or "surface.startIssue" => 120,
+                "radar.sweep" => 90,
+                _ => 25,
+            };
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeoutCts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
             using CancellationTokenRegistration reg = timeoutCts.Token.Register(() =>
@@ -277,7 +282,8 @@ internal sealed class SidecarSupervisor : IAsyncDisposable
                     {
                         BasicLimitInformation = new JOBOBJECT_BASIC_LIMIT_INFORMATION
                         {
-                            LimitFlags = 0x00002000, // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+                            // Allow detached clawhandoff workers to break away while keeping sidecar kill-on-close
+                            LimitFlags = 0x00002000 | 0x00000800, // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK
                         },
                     };
                     int size = Marshal.SizeOf<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>();

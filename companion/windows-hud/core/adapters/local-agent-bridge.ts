@@ -114,6 +114,8 @@ export interface LocalAgentBridgeOptions {
   hudRoot: string;
   stateSourceRoot: string;
   runner?: CommandRunner;
+  onAsyncCaseUpdated?: (work: WorkCase) => void;
+  fastLaunchWaitMs?: number;
   spawnDetachedWorker?: (params: {
     runtime: "win32" | "wsl";
     workerScript: string;
@@ -133,11 +135,15 @@ export class LocalAgentBridge {
   readonly stateSourceRoot: string;
   private readonly run: CommandRunner;
   private readonly customSpawnWorker?: LocalAgentBridgeOptions["spawnDetachedWorker"];
+  private onAsyncCaseUpdated?: (work: WorkCase) => void;
+  private readonly fastLaunchWaitMs: number;
 
   constructor(opts: LocalAgentBridgeOptions) {
     this.hudRoot = opts.hudRoot;
     this.stateSourceRoot = opts.stateSourceRoot;
     this.customSpawnWorker = opts.spawnDetachedWorker;
+    this.onAsyncCaseUpdated = opts.onAsyncCaseUpdated;
+    this.fastLaunchWaitMs = opts.fastLaunchWaitMs ?? 650;
     this.run =
       opts.runner ??
       (async (file, args, runOpts) => {
@@ -150,6 +156,10 @@ export class LocalAgentBridge {
         });
         return { stdout: String(res.stdout ?? ""), stderr: String(res.stderr ?? "") };
       });
+  }
+
+  setAsyncCaseUpdateListener(listener: (work: WorkCase) => void): void {
+    this.onAsyncCaseUpdated = listener;
   }
 
   handlesIntent(work: WorkCase, intent: IntentMessage): boolean {
@@ -400,8 +410,18 @@ export class LocalAgentBridge {
       return await this.attachWorkerToExistingWorktree(work, intent, chosenAgent, promptText, now);
     }
 
-    // 3B. Fresh Issue without existing worktree (from Surface Focus or Candidate Queue): run `handoff-launcher.mjs --mode launch`
+    // 3B. Fresh Issue without existing worktree (from Surface Focus or Candidate Queue):
+    // Run `handoff-launcher.mjs --mode launch` with a fast Stage-1 race so multi-second NTFS
+    // `git worktree add` + `clawhandoff` worker bootstrap NEVER blocks or times out the UI!
     const launcherScript = this.resolveScriptPath("handoff-launcher.mjs");
+    const customNote = (intent.messageText ?? "").trim();
+    const tmpLaunchPrompt = customNote
+      ? path.join(os.tmpdir(), `odak-launch-${randomUUID()}.txt`)
+      : null;
+    if (tmpLaunchPrompt) {
+      await fs.writeFile(tmpLaunchPrompt, customNote, "utf8");
+    }
+
     const args = [
       launcherScript,
       "--mode",
@@ -414,12 +434,10 @@ export class LocalAgentBridge {
       chosenAgent.id,
       "--override-claim-check",
       ...(intent.postClaimComment ? [] : ["--no-claim"]),
+      ...(tmpLaunchPrompt ? ["--prompt-file", tmpLaunchPrompt] : []),
     ];
-    const { stdout } = await this.run(process.execPath, args, {
-      cwd: this.stateSourceRoot,
-      timeoutMs: 120_000,
-    });
-    const parsed = JSON.parse(stdout.trim() || "{}") as {
+
+    type LaunchParsedResult = {
       ok?: boolean;
       code?: string;
       message?: string;
@@ -427,35 +445,175 @@ export class LocalAgentBridge {
       worktreePath?: string | null;
       agentLabel?: string;
     };
-    if (!parsed.ok) {
-      throw Object.assign(
-        new Error(parsed.message || `#${work.identity.number} için yerel ajan başlatılamadı.`),
-        { code: parsed.code || "HANDOFF_LAUNCH_FAILED" },
-      );
-    }
+
+    const launchPromise: Promise<LaunchParsedResult> = this.run(process.execPath, args, {
+      cwd: this.stateSourceRoot,
+      timeoutMs: 240_000,
+    })
+      .then(({ stdout }) => JSON.parse(stdout.trim() || "{}") as LaunchParsedResult)
+      .finally(() => {
+        if (tmpLaunchPrompt) {
+          void fs.rm(tmpLaunchPrompt, { force: true }).catch(() => undefined);
+        }
+      });
 
     const targetId = chosenAgent.targetConfig?.targetId ?? chosenAgent.id;
-    const owner: AgentOwner = {
+    const shortLabel = shortLocalLabel(targetId, chosenAgent.label);
+
+    const applyLaunchSuccess = (parsed: LaunchParsedResult, ts: string) => {
+      const owner: AgentOwner = {
+        kind: "local",
+        provider: chosenAgent.transport,
+        targetId,
+        label: parsed.agentLabel ?? chosenAgent.label,
+        shortLabel,
+        handoffId: parsed.handoffId ?? null,
+        turnNumber: 1,
+        worktreePath: parsed.worktreePath ?? null,
+      };
+      if (
+        work.ownership.activeOwner.kind === "local" &&
+        work.ownership.activeOwner.targetId === targetId &&
+        !work.ownership.activeOwner.handoffId
+      ) {
+        work.ownership.activeOwner = { ...owner };
+      } else {
+        work.transferOwnership(owner, `${chosenAgent.label} oturumu başlatıldı.`, ts);
+      }
+      if (parsed.worktreePath) {
+        work.gitFacts.worktreePath = parsed.worktreePath;
+      }
+      work.bridgeFacts.phase = "running";
+      work.bridgeFacts.errorCode = null;
+      work.bridgeFacts.errorMessage = null;
+      work.bridgeFacts.directiveReason = null;
+      work.updatedAt = ts;
+    };
+
+    const raced = await Promise.race([
+      launchPromise.then(
+        (res) => ({ kind: "settled" as const, res }),
+        (err: Error & { code?: string }) => ({ kind: "rejected" as const, err }),
+      ),
+      delay(this.fastLaunchWaitMs).then(() => ({ kind: "pending" as const })),
+    ]);
+
+    if (raced.kind === "rejected") {
+      throw raced.err;
+    }
+
+    if (raced.kind === "settled") {
+      const parsed = raced.res;
+      if (!parsed.ok) {
+        throw Object.assign(
+          new Error(parsed.message || `#${work.identity.number} için yerel ajan başlatılamadı.`),
+          { code: parsed.code || "HANDOFF_LAUNCH_FAILED" },
+        );
+      }
+      applyLaunchSuccess(parsed, now);
+      if (!work.turns.some((t) => t.turnId === `live_launch_${intent.intentId}`)) {
+        work.appendTurn({
+          turnId: `live_launch_${intent.intentId}`,
+          handoffId: parsed.handoffId ?? `launch_${work.identity.number}`,
+          turnNumber: 1,
+          speaker: "user",
+          ownerKind: "local",
+          ownerLabel: `Operatör → ${shortLabel}`,
+          markdownReply: promptText,
+          createdAt: now,
+        });
+      }
+      return {
+        ok: true,
+        intentId: intent.intentId,
+        caseKey: work.identity.caseKey,
+        actionId: intent.actionId,
+        summary: `#${work.identity.number} için ${chosenAgent.label} oturumu izole worktree üzerinde başlatıldı.`,
+        updatedAt: now,
+      };
+    }
+
+    // Launch is actively preparing the isolated Git worktree & clawhandoff worker (>650 ms):
+    // Transition case immediately to `phase: "starting"` so the UI switches to the case stage at once!
+    const provisionalOwner: AgentOwner = {
       kind: "local",
       provider: chosenAgent.transport,
       targetId,
-      label: parsed.agentLabel ?? chosenAgent.label,
-      shortLabel: shortLocalLabel(targetId, chosenAgent.label),
-      handoffId: parsed.handoffId ?? null,
+      label: chosenAgent.label,
+      shortLabel,
+      handoffId: null,
       turnNumber: 1,
-      worktreePath: parsed.worktreePath ?? null,
+      worktreePath: null,
     };
-    work.transferOwnership(owner, `${chosenAgent.label} oturumu başlatıldı.`, now);
-    if (parsed.worktreePath) {
-      work.gitFacts.worktreePath = parsed.worktreePath;
-    }
-    work.bridgeFacts.phase = "running";
+    work.transferOwnership(
+      provisionalOwner,
+      `${chosenAgent.label} oturumu hazırlanıyor…`,
+      now,
+    );
+    work.bridgeFacts.phase = "starting";
+    work.bridgeFacts.errorCode = null;
+    work.bridgeFacts.errorMessage = null;
+    work.bridgeFacts.directiveReason = `1/4 · #${work.identity.number} için izole Git worktree ve ${chosenAgent.label} işçisi hazırlanıyor…`;
+    work.appendTurn({
+      turnId: `live_launch_${intent.intentId}`,
+      handoffId: `starting_${work.identity.number}`,
+      turnNumber: 1,
+      speaker: "user",
+      ownerKind: "local",
+      ownerLabel: `Operatör → ${shortLabel}`,
+      markdownReply: promptText,
+      createdAt: now,
+    });
+
+    void launchPromise
+      .then((parsed) => {
+        const ts = new Date().toISOString();
+        if (!parsed.ok) {
+          work.bridgeFacts.phase = "failed";
+          work.bridgeFacts.errorCode = parsed.code ?? "HANDOFF_LAUNCH_FAILED";
+          work.bridgeFacts.errorMessage =
+            parsed.message ?? `#${work.identity.number} için yerel ajan başlatılamadı.`;
+          work.appendTurn({
+            turnId: `live_launch_err_${intent.intentId}`,
+            handoffId: `failed_${work.identity.number}`,
+            turnNumber: 1,
+            speaker: "system",
+            ownerKind: "local",
+            ownerLabel: "Başlatma Hatası",
+            markdownReply: `**Yerel ajan başlatılamadı (${chosenAgent.label}):** ${work.bridgeFacts.errorMessage}`,
+            createdAt: ts,
+          });
+          work.updatedAt = ts;
+        } else {
+          applyLaunchSuccess(parsed, ts);
+        }
+        this.onAsyncCaseUpdated?.(work);
+      })
+      .catch((err: Error & { code?: string }) => {
+        const ts = new Date().toISOString();
+        work.bridgeFacts.phase = "failed";
+        work.bridgeFacts.errorCode = err.code ?? "HANDOFF_LAUNCH_EXCEPTION";
+        work.bridgeFacts.errorMessage = err.message || "Yerel ajan başlatılırken beklenmeyen hata oluştu.";
+        work.appendTurn({
+          turnId: `live_launch_err_${intent.intentId}`,
+          handoffId: `failed_${work.identity.number}`,
+          turnNumber: 1,
+          speaker: "system",
+          ownerKind: "local",
+          ownerLabel: "Başlatma Hatası",
+          markdownReply: `**Yerel ajan başlatılırken hata oluştu (${chosenAgent.label}):** ${work.bridgeFacts.errorMessage}`,
+          createdAt: ts,
+        });
+        work.updatedAt = ts;
+        this.onAsyncCaseUpdated?.(work);
+      });
+
     return {
       ok: true,
       intentId: intent.intentId,
       caseKey: work.identity.caseKey,
       actionId: intent.actionId,
-      summary: `#${work.identity.number} için ${chosenAgent.label} oturumu izole worktree üzerinde başlatıldı.`,
+      summary: `#${work.identity.number} için ${chosenAgent.label} devri alındı; izole worktree ve işçi oturumu hazırlanıyor (1/4 → 4/4)…`,
       updatedAt: now,
     };
   }

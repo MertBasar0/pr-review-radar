@@ -19,6 +19,8 @@ export interface SurfaceDiscoveryPaneProps {
   discovery: SurfaceDiscoverySnapshot | null;
   busy: boolean;
   sweepInProgress: boolean;
+  activeIssueNumbers: ReadonlySet<number>;
+  onOpenExistingIssue: (issueNumber: number) => void;
   onRefreshDiscovery: () => void;
   onAnalyzeTopic: (topic: string) => void;
   onPickIssueToStart: (pick: SurfaceIssuePick) => void;
@@ -40,6 +42,8 @@ export function SurfaceDiscoveryPane({
   discovery,
   busy,
   sweepInProgress,
+  activeIssueNumbers,
+  onOpenExistingIssue,
   onRefreshDiscovery,
   onAnalyzeTopic,
   onPickIssueToStart,
@@ -125,46 +129,67 @@ export function SurfaceDiscoveryPane({
             </p>
           ) : (
             <div className="ds-disc-list">
-              {candidates.map((cand: CandidateIssueView) => (
-                <article key={`${cand.repo}#${cand.number}`} className="ds-disc-item">
-                  <div className="ds-disc-meta">
-                    <a
-                      href={cand.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="ds-case-num"
-                    >
-                      #{cand.number}
-                    </a>
-                    <span className="ds-stamp" data-tone={cand.priorityFocus ? "sig" : "ok"}>
-                      {cand.priorityFocus ? "ÖNCELİKLİ ADAY" : "TEMİZ ADAY"}
-                    </span>
-                    {cand.priority ? (
-                      <span className="ds-stamp" data-tone="err">
-                        {cand.priority}
+              {candidates.map((cand: CandidateIssueView) => {
+                const alreadyActive = activeIssueNumbers.has(cand.number);
+                return (
+                  <article key={`${cand.repo}#${cand.number}`} className="ds-disc-item">
+                    <div className="ds-disc-meta">
+                      <a
+                        href={cand.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="ds-case-num"
+                      >
+                        #{cand.number}
+                      </a>
+                      <span
+                        className="ds-stamp"
+                        data-tone={alreadyActive ? "sig" : cand.priorityFocus ? "sig" : "ok"}
+                      >
+                        {alreadyActive
+                          ? "YERELDE AKTİF"
+                          : cand.priorityFocus
+                            ? "ÖNCELİKLİ ADAY"
+                            : "TEMİZ ADAY"}
                       </span>
+                      {cand.priority ? (
+                        <span className="ds-stamp" data-tone="err">
+                          {cand.priority}
+                        </span>
+                      ) : null}
+                    </div>
+                    {alreadyActive ? (
+                      <button
+                        type="button"
+                        className="ds-btn ds-btn-strong"
+                        onClick={() => onOpenExistingIssue(cand.number)}
+                      >
+                        Vakayı aç →
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="ds-btn ds-btn-strong"
+                        disabled={busy}
+                        onClick={() =>
+                          onPickIssueToStart({
+                            repo: cand.repo,
+                            issueNumber: cand.number,
+                            title: cand.title,
+                            url: cand.url,
+                          })
+                        }
+                      >
+                        Sahiplen &amp; başlat
+                      </button>
+                    )}
+                    <h3>{cand.title}</h3>
+                    {cand.extractedPaths.length > 0 ? (
+                      <p className="mono">{cand.extractedPaths.slice(0, 3).join(" · ")}</p>
                     ) : null}
-                  </div>
-                  <button
-                    type="button"
-                    className="ds-btn ds-btn-strong"
-                    onClick={() =>
-                      onPickIssueToStart({
-                        repo: cand.repo,
-                        issueNumber: cand.number,
-                        title: cand.title,
-                        url: cand.url,
-                      })
-                    }
-                  >
-                    Sahiplen &amp; başlat
-                  </button>
-                  <h3>{cand.title}</h3>
-                  {cand.extractedPaths.length > 0 ? (
-                    <p className="mono">{cand.extractedPaths.slice(0, 3).join(" · ")}</p>
-                  ) : null}
-                </article>
-              ))}
+                  </article>
+                );
+              })}
             </div>
           )}
         </div>
@@ -217,64 +242,82 @@ export function SurfaceDiscoveryPane({
             <div>
               <h2>Yüzeydeki açık issue&apos;lar · {brief.openIssues.length}</h2>
               <div className="ds-disc-list">
-                {brief.openIssues.map((iss: SurfaceOpenIssueView) => (
-                  <article key={iss.number} className="ds-disc-item">
-                    <div className="ds-disc-meta">
-                      <a
-                        href={iss.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="ds-case-num"
-                      >
-                        #{iss.number}
-                      </a>
-                      <span
-                        className="ds-stamp"
-                        data-tone={
-                          iss.priority === "P0" || iss.priority === "P1"
-                            ? "err"
+                {brief.openIssues.map((iss: SurfaceOpenIssueView) => {
+                  const alreadyActive = activeIssueNumbers.has(iss.number);
+                  return (
+                    <article key={iss.number} className="ds-disc-item">
+                      <div className="ds-disc-meta">
+                        <a
+                          href={iss.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="ds-case-num"
+                        >
+                          #{iss.number}
+                        </a>
+                        <span
+                          className="ds-stamp"
+                          data-tone={
+                            alreadyActive
+                              ? "sig"
+                              : iss.priority === "P0" || iss.priority === "P1"
+                                ? "err"
+                                : iss.noNewFixPr
+                                  ? "warn"
+                                  : "run"
+                          }
+                        >
+                          {alreadyActive
+                            ? "YERELDE AKTİF"
                             : iss.noNewFixPr
-                              ? "warn"
-                              : "run"
-                        }
-                      >
-                        {iss.noNewFixPr
-                          ? "ÖNCE ANALİZ"
-                          : iss.priority
-                            ? iss.priority
-                            : "AÇIK ISSUE"}
-                      </span>
-                      {iss.linkedPrOpen ? (
-                        <span className="ds-stamp" data-tone="warn">
-                          AÇIK PR VAR
+                              ? "ÖNCE ANALİZ"
+                              : iss.priority
+                                ? iss.priority
+                                : "AÇIK ISSUE"}
                         </span>
-                      ) : null}
-                      <span className="ds-label mono">
-                        {iss.commentsCount} yorum{iss.author ? ` · @${iss.author}` : ""}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      className="ds-btn"
-                      onClick={() =>
-                        onPickIssueToStart({
-                          repo: brief.repo,
-                          issueNumber: iss.number,
-                          title: iss.title,
-                          url: iss.url,
-                          ...(iss.noNewFixPr
-                            ? {
-                                suggestedPrompt: `${brief.repo}#${iss.number} üzerinde 'clawsweeper:no-new-fix-pr' etiketi var. PR açmadan önce kök nedeni ve sahip modül sınırlarını analiz et.`,
-                              }
-                            : {}),
-                        })
-                      }
-                    >
-                      Asistanla başlat
-                    </button>
-                    <h3>{iss.title}</h3>
-                  </article>
-                ))}
+                        {iss.linkedPrOpen ? (
+                          <span className="ds-stamp" data-tone="warn">
+                            AÇIK PR VAR
+                          </span>
+                        ) : null}
+                        <span className="ds-label mono">
+                          {iss.commentsCount} yorum{iss.author ? ` · @${iss.author}` : ""}
+                        </span>
+                      </div>
+                      {alreadyActive ? (
+                        <button
+                          type="button"
+                          className="ds-btn ds-btn-strong"
+                          onClick={() => onOpenExistingIssue(iss.number)}
+                        >
+                          Vakayı aç →
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="ds-btn"
+                          disabled={busy}
+                          onClick={() =>
+                            onPickIssueToStart({
+                              repo: brief.repo,
+                              issueNumber: iss.number,
+                              title: iss.title,
+                              url: iss.url,
+                              ...(iss.noNewFixPr
+                                ? {
+                                    suggestedPrompt: `${brief.repo}#${iss.number} üzerinde 'clawsweeper:no-new-fix-pr' etiketi var. PR açmadan önce kök nedeni ve sahip modül sınırlarını analiz et.`,
+                                  }
+                                : {}),
+                            })
+                          }
+                        >
+                          Asistanla başlat
+                        </button>
+                      )}
+                      <h3>{iss.title}</h3>
+                    </article>
+                  );
+                })}
               </div>
             </div>
           </>

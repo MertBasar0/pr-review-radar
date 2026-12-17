@@ -103,6 +103,15 @@ export function computeCaseVerdict(
     };
   }
 
+  // 2.5. Explicit worker launch / turn failure
+  if (work.bridgeFacts.phase === "failed" && work.bridgeFacts.errorMessage) {
+    return {
+      stamp: "BAŞLATMA HATASI",
+      tone: "err",
+      sentence: work.bridgeFacts.errorMessage,
+    };
+  }
+
   // 3. Lossless session / worktree recovery
   if (responseStage.mode === "session_recovery" || git.worktreePathMismatch) {
     const shaNote = git.candidateSha ? ` (${git.candidateSha.slice(0, 8)})` : "";
@@ -150,11 +159,21 @@ export function computeCaseVerdict(
     work.bridgeFacts.phase === "starting" ||
     urgency === "waiting"
   ) {
-    if (work.bridgeFacts.phase === "running" || work.bridgeFacts.phase === "starting") {
+    if (work.bridgeFacts.phase === "starting") {
+      return {
+        stamp: "BAŞLATILIYOR",
+        tone: "sig",
+        sentence:
+          work.bridgeFacts.directiveReason ||
+          `${owner.shortLabel} oturumu ve izole Git worktree hazırlanıyor…`,
+      };
+    }
+    if (work.bridgeFacts.phase === "running") {
+      const hoffTag = owner.handoffId ? ` (${owner.handoffId.slice(0, 13)})` : "";
       return {
         stamp: "ÇALIŞIYOR",
-        tone: "run",
-        sentence: `${owner.shortLabel} tur #${owner.turnNumber ?? 1} üzerinde çalışıyor.`,
+        tone: "sig",
+        sentence: `${owner.shortLabel} tur #${owner.turnNumber ?? 1} üzerinde çalışıyor${hoffTag}.`,
       };
     }
     return {

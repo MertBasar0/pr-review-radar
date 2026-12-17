@@ -214,13 +214,29 @@ export class WorkCaseStore {
       }
 
       // Reconcile background worker completion/failure from session-issue-*.json into SQLite
+      // Never overwrite an in-flight `starting` / `running` phase with a bare `idle` placeholder!
       if (
         existing.ownership.activeOwner.kind === "local" &&
-        (existing.bridgeFacts.phase === "running" ||
-          existing.bridgeFacts.phase === "starting" ||
-          fresh.bridgeFacts.phase !== "idle")
+        fresh.bridgeFacts.phase !== "idle"
       ) {
         existing.bridgeFacts = { ...existing.bridgeFacts, ...fresh.bridgeFacts };
+      }
+
+      // Absorb newly minted handoffId / turnId / worktreePath onto provisional local owner
+      if (
+        existing.ownership.activeOwner.kind === "local" &&
+        fresh.ownership.activeOwner.kind === "local" &&
+        fresh.ownership.activeOwner.handoffId &&
+        !existing.ownership.activeOwner.handoffId
+      ) {
+        existing.ownership.activeOwner = {
+          ...existing.ownership.activeOwner,
+          handoffId: fresh.ownership.activeOwner.handoffId,
+          requestId: fresh.ownership.activeOwner.requestId ?? existing.ownership.activeOwner.requestId,
+          turnId: fresh.ownership.activeOwner.turnId ?? existing.ownership.activeOwner.turnId,
+          turnNumber: fresh.ownership.activeOwner.turnNumber ?? existing.ownership.activeOwner.turnNumber,
+          worktreePath: fresh.gitFacts.worktreePath ?? existing.ownership.activeOwner.worktreePath,
+        };
       }
 
       // Append any newly completed agent/system turns from disk that are not yet in SQLite
@@ -247,6 +263,46 @@ export class WorkCaseStore {
       }
 
       merged.push(existing);
+    }
+
+    // Stream live `launch-progress.json` (`1/4` -> `4/4`) onto any case currently in `phase === "starting"`
+    try {
+      const progPath = path.join(hudRoot, "state", "handoffs", "launch-progress.json");
+      if (fs.existsSync(progPath)) {
+        const rawProg = JSON.parse(fs.readFileSync(progPath, "utf8").replace(/^\uFEFF/, "")) as {
+          issueNumber?: number;
+          step?: string;
+          detail?: string;
+          updatedAt?: string;
+        };
+        const progAgeMs = rawProg.updatedAt ? Date.now() - Date.parse(rawProg.updatedAt) : 0;
+        if (
+          typeof rawProg.issueNumber === "number" &&
+          rawProg.detail &&
+          Number.isFinite(progAgeMs) &&
+          progAgeMs < 180_000
+        ) {
+          const mergedByKey = new Map(merged.map((c) => [c.identity.caseKey, c]));
+          for (const active of this.listCases({ includeArchived: false })) {
+            if (
+              active.identity.number === rawProg.issueNumber &&
+              active.bridgeFacts.phase === "starting"
+            ) {
+              const target = mergedByKey.get(active.identity.caseKey) ?? active;
+              target.bridgeFacts.directiveReason = rawProg.step
+                ? `${rawProg.step} · ${rawProg.detail}`
+                : rawProg.detail;
+              target.updatedAt = nowIso;
+              if (!mergedByKey.has(target.identity.caseKey)) {
+                merged.push(target);
+                mergedByKey.set(target.identity.caseKey, target);
+              }
+            }
+          }
+        }
+      }
+    } catch {
+      // Ignore transient atomic rename on launch-progress.json.
     }
 
     if (terminalPrUpdates && terminalPrUpdates.size > 0) {

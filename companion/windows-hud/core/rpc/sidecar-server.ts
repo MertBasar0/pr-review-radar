@@ -77,6 +77,15 @@ export class OdakSahnesiSidecar {
     this.sessionDiscovery = opts.sessionDiscovery ?? null;
     this.surfaceAdapter = opts.surfaceAdapter ?? null;
     this.radarSweepAdapter = opts.radarSweepAdapter ?? null;
+    if (this.liveAdapter?.agentBridge) {
+      this.liveAdapter.agentBridge.setAsyncCaseUpdateListener((updatedWork) => {
+        try {
+          this.store.upsertCase(updatedWork);
+        } catch {
+          // Store may already be closed after short-lived unit test teardown.
+        }
+      });
+    }
   }
 
   private async enrichViews(rawViews: WorkCaseView[]): Promise<WorkCaseView[]> {

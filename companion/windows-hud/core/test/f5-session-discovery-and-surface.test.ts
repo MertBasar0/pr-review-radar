@@ -631,3 +631,138 @@ test("F5.5 reconcileIssuesAndDiscoveryState prunes closed issues from surface-br
     await fs.rm(tmp, { recursive: true, force: true });
   }
 });
+
+test("F5.6 surface.startIssue returns immediately on slow worktree launch, streams launch-progress.json, and reconciles worker completion", async () => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "odak-f5-slowlaunch-"));
+  try {
+    await fs.mkdir(path.join(tmp, "scripts"), { recursive: true });
+    await fs.mkdir(path.join(tmp, "state", "handoffs"), { recursive: true });
+    await fs.writeFile(path.join(tmp, "scripts", "handoff-launcher.mjs"), "// stub\n", "utf8");
+    await fs.writeFile(
+      path.join(tmp, "state", "detected-agents.json"),
+      JSON.stringify({
+        agents: [
+          {
+            id: "win-codex",
+            label: "Windows Codex · GPT-6.2 Sol",
+            runtime: "win32",
+            transport: "codex",
+            ready: true,
+            supportsWorktree: true,
+            targetConfig: { targetId: "win-codex" },
+          },
+        ],
+      }),
+      "utf8",
+    );
+
+    let resolveSlowLaunch!: (val: { stdout: string; stderr: string }) => void;
+    let capturedArgs: readonly string[] = [];
+    let capturedPromptText = "";
+    const slowPromise = new Promise<{ stdout: string; stderr: string }>((res) => {
+      resolveSlowLaunch = res;
+    });
+
+    const bridge = new LocalAgentBridge({
+      hudRoot: tmp,
+      stateSourceRoot: tmp,
+      fastLaunchWaitMs: 40,
+      runner: async (_file, args) => {
+        capturedArgs = args;
+        const pfIdx = args.indexOf("--prompt-file");
+        if (pfIdx >= 0 && args[pfIdx + 1]) {
+          capturedPromptText = await fs.readFile(args[pfIdx + 1]!, "utf8");
+        }
+        return await slowPromise;
+      },
+    });
+
+    const store = new WorkCaseStore(":memory:");
+    const arbitrator = new ActionArbitrator({ roboAvailable: false });
+    const liveAdapter = new LiveMutationAdapter({
+      enabled: true,
+      hudRoot: tmp,
+      configSourceRoot: tmp,
+      agentBridge: bridge,
+    });
+    const sidecar = new OdakSahnesiSidecar(store, arbitrator, {
+      liveAdapter,
+      syncSourceRoot: tmp,
+    });
+
+    const t0 = Date.now();
+    const startRes = await sidecar.handleRequest({
+      jsonrpc: "2.0",
+      id: 501,
+      method: "surface.startIssue",
+      params: {
+        intentId: "test_slow_surface_226999",
+        repo: "openclaw/openclaw",
+        issueNumber: 226999,
+        title: "fix: long git worktree bootstrap",
+        targetAgentId: "win-codex",
+        messageText: "Önce kapsamlı birim testi yaz.",
+      },
+    });
+    const elapsedMs = Date.now() - t0;
+    assert.equal(startRes.error, undefined);
+    assert.ok(elapsedMs < 1_000, `Expected fast Stage-1 response (<1s), got ${elapsedMs}ms`);
+    assert.ok(capturedArgs.includes("--prompt-file"));
+    assert.equal(capturedPromptText, "Önce kapsamlı birim testi yaz.");
+
+    const stage1Result = startRes.result as {
+      case: { verdict: { stamp: string }; urgency: string; activeOwner: { shortLabel: string } };
+    };
+    assert.equal(stage1Result.case.verdict.stamp, "BAŞLATILIYOR");
+    assert.equal(stage1Result.case.urgency, "waiting");
+    assert.equal(stage1Result.case.activeOwner.shortLabel, "Yerel · Win-Codex");
+
+    // Simulate handoff-launcher writing step 3/4 to launch-progress.json while worktree is preparing
+    await fs.writeFile(
+      path.join(tmp, "state", "handoffs", "launch-progress.json"),
+      JSON.stringify({
+        issueNumber: 226999,
+        step: "3/4",
+        detail: "#226999 için izole Git worktree hazırlanıyor...",
+        updatedAt: new Date().toISOString(),
+      }),
+      "utf8",
+    );
+
+    const midList = await sidecar.handleRequest({
+      jsonrpc: "2.0",
+      id: 502,
+      method: "cases.list",
+      params: { resync: true },
+    });
+    const midCases = (midList.result as { cases: Array<{ identity: { number: number }; verdict: { stamp: string; sentence: string } }> }).cases;
+    const midHit = midCases.find((c) => c.identity.number === 226999);
+    assert.equal(midHit?.verdict.stamp, "BAŞLATILIYOR");
+    assert.match(midHit?.verdict.sentence ?? "", /3\/4 · #226999 için izole Git worktree/);
+
+    // Now finish the slow launcher and verify background listener updates SQLite to ÇALIŞIYOR with handoffId!
+    resolveSlowLaunch({
+      stdout: JSON.stringify({
+        ok: true,
+        handoffId: "hoff_226999_live",
+        worktreePath: "E:\\pr-review-radar-hud\\state\\worktrees\\issue-226999",
+        agentLabel: "Windows Codex · GPT-6.2 Sol",
+      }),
+      stderr: "",
+    });
+    await new Promise((r) => setTimeout(r, 40));
+
+    const afterWork = store.getCase("openclaw/openclaw#226999");
+    assert.equal(afterWork?.bridgeFacts.phase, "running");
+    assert.equal(afterWork?.ownership.activeOwner.handoffId, "hoff_226999_live");
+    assert.equal(
+      afterWork?.gitFacts.worktreePath,
+      "E:\\pr-review-radar-hud\\state\\worktrees\\issue-226999",
+    );
+    const afterView = arbitrator.projectView(afterWork!);
+    assert.equal(afterView.verdict.stamp, "ÇALIŞIYOR");
+    store.close();
+  } finally {
+    await fs.rm(tmp, { recursive: true, force: true });
+  }
+});

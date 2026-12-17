@@ -694,6 +694,7 @@ export function buildHandoffArtifacts({
   pinnedBaseCommitSha,
   runtimeWorktreePath,
   operatorLanguage="en",
+  operatorPrompt="",
 }) {
   const safeTitle = sanitizeText(issue.title, 110);
   const requestId = `radar-issue-${issue.number}-${Date.now()}`;
@@ -736,6 +737,7 @@ export function buildHandoffArtifacts({
         ? `Start inspection around cited paths (${extractedPaths.join(", ")}), reading full owning modules, callers, siblings, and tests per repository AGENTS.md.`
         : `Read repository AGENTS.md and locate the canonical architectural owner for the reported defect.`,
       `Capture a failing reproduction test before applying the fix, keep production LOC net-neutral or minimal, verify tests/typecheck, commit cleanly in this isolated worktree, and stop at Stage 1 without pushing or opening a PR until Stage 2 authorization.`,
+      operatorPrompt ? `Additional operator instructions: ${sanitizeText(operatorPrompt, 900)}` : "",
     ]
       .filter(Boolean)
       .join(" "),
@@ -1027,6 +1029,10 @@ async function launchHandoffFlow(opts, config) {
       : effectiveWinCwd;
 
   const operatorLanguage = await readOperatorLanguage(HUD_ROOT);
+  const operatorPrompt =
+    opts.promptFile && existsSync(opts.promptFile)
+      ? (await fs.readFile(opts.promptFile, "utf8")).trim()
+      : "";
   const { envelope, markdown } = buildHandoffArtifacts({
     repo,
     issue: raceCheck.issue,
@@ -1035,6 +1041,7 @@ async function launchHandoffFlow(opts, config) {
     pinnedBaseCommitSha,
     runtimeWorktreePath: runtimeCwd,
     operatorLanguage,
+    operatorPrompt,
   });
 
     const envelopePath = path.join(handoffsDir, `issue-${opts.issue}-envelope.json`);
