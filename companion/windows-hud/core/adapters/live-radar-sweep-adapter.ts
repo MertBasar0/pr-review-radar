@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { canonicalCaseKey } from "../../contracts/types.ts";
+import { isBotLogin, isClaimComment } from "../../scripts/claim-signals.mjs";
 
 const execFileAsync = promisify(execFile);
 const REPO_SLUG_RE = /^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/;
@@ -27,6 +28,8 @@ export interface LiveGithubNodeFact {
   commentsCount?: number;
   labels?: string[];
   isDraft?: boolean;
+  hasOpenLinkedPr?: boolean;
+  claimedByForeign?: string | null;
 }
 
 const BLOCKED_CANDIDATE_LABELS = new Set([
@@ -250,20 +253,22 @@ export class LiveRadarSweepAdapter {
   private async queryLiveIssueOrPrFacts(
     repo: string,
     numbers: number[],
+    viewerHandle = "",
   ): Promise<Map<number, LiveGithubNodeFact | null>> {
     const out = new Map<number, LiveGithubNodeFact | null>();
     const match = REPO_SLUG_RE.exec(repo);
     if (!match || numbers.length === 0) return out;
     const [, owner, name] = match;
+    const normViewer = viewerHandle.trim().replace(/^@/, "").toLowerCase();
     const uniqueNums = [...new Set(numbers.filter((n) => Number.isSafeInteger(n) && n > 0))];
     if (uniqueNums.length === 0) return out;
 
-    for (let offset = 0; offset < uniqueNums.length; offset += 35) {
-      const chunk = uniqueNums.slice(offset, offset + 35);
+    for (let offset = 0; offset < uniqueNums.length; offset += 25) {
+      const chunk = uniqueNums.slice(offset, offset + 25);
       const selections = chunk
         .map(
           (num) =>
-            `n${num}: issueOrPullRequest(number: ${num}) { __typename ... on Issue { number state title updatedAt comments { totalCount } labels(first: 20) { nodes { name } } } ... on PullRequest { number state isDraft title updatedAt } }`,
+            `n${num}: issueOrPullRequest(number: ${num}) { __typename ... on Issue { number state title updatedAt assignees(first: 5) { nodes { login } } comments(last: 10) { totalCount nodes { author { login } body } } labels(first: 20) { nodes { name } } timelineItems(last: 15, itemTypes: [CROSS_REFERENCED_EVENT, CONNECTED_EVENT]) { nodes { ... on CrossReferencedEvent { source { __typename ... on PullRequest { number state author { login } } } } ... on ConnectedEvent { subject { __typename ... on PullRequest { number state author { login } } } } } } } ... on PullRequest { number state isDraft title updatedAt } }`,
         )
         .join(" ");
       const query = `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${selections} } }`;
@@ -273,8 +278,8 @@ export class LiveRadarSweepAdapter {
           ["api", "graphql", "-f", `owner=${owner}`, "-f", `name=${name}`, "-f", `query=${query}`],
           {
             cwd: this.stateRoot,
-            timeout: 15_000,
-            maxBuffer: 4 * 1024 * 1024,
+            timeout: 18_000,
+            maxBuffer: 8 * 1024 * 1024,
             windowsHide: true,
           },
         );
@@ -289,8 +294,18 @@ export class LiveRadarSweepAdapter {
                 title?: string;
                 updatedAt?: string;
                 isDraft?: boolean;
-                comments?: { totalCount?: number };
+                assignees?: { nodes?: Array<{ login?: string } | null> };
+                comments?: {
+                  totalCount?: number;
+                  nodes?: Array<{ author?: { login?: string }; body?: string } | null>;
+                };
                 labels?: { nodes?: Array<{ name?: string } | null> };
+                timelineItems?: {
+                  nodes?: Array<{
+                    source?: { __typename?: string; number?: number; state?: string; author?: { login?: string } };
+                    subject?: { __typename?: string; number?: number; state?: string; author?: { login?: string } };
+                  } | null>;
+                };
               } | null
             >;
           };
@@ -308,6 +323,47 @@ export class LiveRadarSweepAdapter {
           const labels = (node.labels?.nodes ?? [])
             .map((l) => (typeof l?.name === "string" ? l.name.trim() : ""))
             .filter(Boolean);
+
+          let claimedByForeign: string | null = null;
+          for (const a of node.assignees?.nodes ?? []) {
+            const login = String(a?.login ?? "").trim();
+            if (login && login.toLowerCase() !== normViewer) {
+              claimedByForeign = login;
+              break;
+            }
+          }
+          if (!claimedByForeign) {
+            for (const c of node.comments?.nodes ?? []) {
+              const login = String(c?.author?.login ?? "").trim();
+              if (
+                login &&
+                login.toLowerCase() !== normViewer &&
+                !isBotLogin(login) &&
+                isClaimComment(c?.body ?? "")
+              ) {
+                claimedByForeign = login;
+                break;
+              }
+            }
+          }
+
+          let hasOpenLinkedPr = false;
+          for (const ti of node.timelineItems?.nodes ?? []) {
+            const pr =
+              ti?.source?.__typename === "PullRequest"
+                ? ti.source
+                : ti?.subject?.__typename === "PullRequest"
+                  ? ti.subject
+                  : null;
+            if (pr && String(pr.state ?? "").toUpperCase() === "OPEN") {
+              hasOpenLinkedPr = true;
+              break;
+            }
+          }
+          if (hasOpenLinkedPr && !labels.some((l) => l.toLowerCase() === "clawsweeper:linked-pr-open")) {
+            labels.push("clawsweeper:linked-pr-open");
+          }
+
           out.set(num, {
             number: node.number,
             typename: node.__typename === "PullRequest" ? "PullRequest" : "Issue",
@@ -319,6 +375,8 @@ export class LiveRadarSweepAdapter {
               : {}),
             ...(labels.length > 0 ? { labels } : {}),
             ...(typeof node.isDraft === "boolean" ? { isDraft: node.isDraft } : {}),
+            hasOpenLinkedPr,
+            claimedByForeign,
           });
         }
       } catch {
@@ -336,6 +394,7 @@ export class LiveRadarSweepAdapter {
    */
   async reconcileIssuesAndDiscoveryState(opts: {
     defaultRepo: string;
+    viewerHandle?: string;
     activeIssues: ActiveIssueRef[];
     sweptAt: string;
     terminalUpdates: Map<string, "merged" | "closed">;
@@ -417,7 +476,7 @@ export class LiveRadarSweepAdapter {
       if (injected) {
         factsByRepo.set(repo, injected);
       } else {
-        factsByRepo.set(repo, await this.queryLiveIssueOrPrFacts(repo, [...set]));
+        factsByRepo.set(repo, await this.queryLiveIssueOrPrFacts(repo, [...set], opts.viewerHandle ?? ""));
       }
     }
 
@@ -553,7 +612,11 @@ export class LiveRadarSweepAdapter {
             continue;
           }
           const liveLabels = fact.labels ?? [];
-          if (liveLabels.some((l) => BLOCKED_CANDIDATE_LABELS.has(l.toLowerCase()))) {
+          if (
+            fact.hasOpenLinkedPr ||
+            Boolean(fact.claimedByForeign) ||
+            liveLabels.some((l) => BLOCKED_CANDIDATE_LABELS.has(l.toLowerCase()))
+          ) {
             changed = true;
             continue;
           }
@@ -814,6 +877,7 @@ export class LiveRadarSweepAdapter {
     const sweptAt = new Date().toISOString();
     await this.reconcileIssuesAndDiscoveryState({
       defaultRepo: repositories[0] ?? "openclaw/openclaw",
+      viewerHandle: viewer,
       activeIssues,
       sweptAt,
       terminalUpdates: terminalPrUpdates,

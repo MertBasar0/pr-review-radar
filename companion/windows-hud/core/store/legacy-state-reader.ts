@@ -757,17 +757,20 @@ export async function readLegacyHudState(hudRoot: string): Promise<WorkCase[]> {
     // Build uncut Turn Transcript
     const turns: AssistantTurnEnvelope[] = [];
     if (localRow && activeOwner.kind === "local") {
-      const replyBody = localFullReply ?? asStr(localRow.summary) ?? "Yerel ajan tur kaydı yüklendi.";
-      turns.push({
-        turnId: asStr(localRow.turnId) ?? `legacy_local_t${asNum(localRow.turnNumber) ?? 1}`,
-        handoffId: asStr(localRow.handoffId) ?? "legacy_local_handoff",
-        turnNumber: asNum(localRow.turnNumber) ?? 1,
-        speaker: "agent",
-        ownerKind: "local",
-        ownerLabel: activeOwner.label,
-        markdownReply: replyBody,
-        createdAt: asStr(localRow.updatedAt) ?? asStr(localRow.startedAt) ?? new Date().toISOString(),
-      });
+      const actualReply = localFullReply ?? asStr(localRow.summary);
+      if (actualReply || (bridgeFacts.phase !== "starting" && bridgeFacts.phase !== "running")) {
+        const replyBody = actualReply ?? "Yerel ajan tur kaydı yüklendi.";
+        turns.push({
+          turnId: asStr(localRow.turnId) ?? `legacy_local_t${asNum(localRow.turnNumber) ?? 1}`,
+          handoffId: asStr(localRow.handoffId) ?? "legacy_local_handoff",
+          turnNumber: asNum(localRow.turnNumber) ?? 1,
+          speaker: "agent",
+          ownerKind: "local",
+          ownerLabel: activeOwner.label,
+          markdownReply: replyBody,
+          createdAt: asStr(localRow.updatedAt) ?? asStr(localRow.startedAt) ?? new Date().toISOString(),
+        });
+      }
     } else if (roboRow && activeOwner.kind === "robo") {
       const baseSummary = asStr(roboRow.summary);
       if (baseSummary) {

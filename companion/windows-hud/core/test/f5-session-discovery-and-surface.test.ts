@@ -766,3 +766,194 @@ test("F5.6 surface.startIssue returns immediately on slow worktree launch, strea
     await fs.rm(tmp, { recursive: true, force: true });
   }
 });
+
+test("F5.7 race guard catches 'I'd like to work on this', parses exit-1 launcher JSON errors, supports --allow-analysis-only, and force-cleans dirty HUD worktrees safely", async () => {
+  const { isClaimComment } = await import("../../scripts/claim-signals.mjs");
+  assert.equal(
+    isClaimComment(
+      "Hi, I'd like to work on this issue. I've reviewed findPersistedAuthProfileCredentialAsync.",
+    ),
+    true,
+  );
+  assert.equal(isClaimComment("Here is my stack trace and reproduction steps."), false);
+
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "odak-f5-raceclean-"));
+  try {
+    await fs.mkdir(path.join(tmp, "scripts"), { recursive: true });
+    await fs.mkdir(path.join(tmp, "state", "handoffs"), { recursive: true });
+    const dirtyHudWt = path.join(tmp, "state", "worktrees", "issue-226056");
+    const externalUserWt = path.join(os.tmpdir(), `odak-ext-user-wt-${Date.now()}`);
+    await fs.mkdir(dirtyHudWt, { recursive: true });
+    await fs.mkdir(externalUserWt, { recursive: true });
+    await fs.writeFile(path.join(dirtyHudWt, "dirty.ts"), "export const x = 1;\n", "utf8");
+    await fs.writeFile(path.join(externalUserWt, "precious.ts"), "export const keep = true;\n", "utf8");
+    await fs.writeFile(path.join(tmp, "scripts", "handoff-launcher.mjs"), "// stub\n", "utf8");
+    await fs.writeFile(
+      path.join(tmp, "state", "detected-agents.json"),
+      JSON.stringify({
+        agents: [
+          {
+            id: "wsl-claude",
+            label: "Claude Code (WSL · ACP)",
+            runtime: "wsl",
+            transport: "acp",
+            ready: true,
+            supportsWorktree: true,
+            targetConfig: { targetId: "wsl-claude" },
+          },
+        ],
+      }),
+      "utf8",
+    );
+
+    let lastArgs: readonly string[] = [];
+    let shouldRejectExit1 = true;
+
+    const bridge = new LocalAgentBridge({
+      hudRoot: tmp,
+      stateSourceRoot: tmp,
+      runner: async (_file, args) => {
+        lastArgs = args;
+        if (shouldRejectExit1) {
+          throw Object.assign(new Error("Command failed: node.exe handoff-launcher.mjs"), {
+            code: 1,
+            stdout: JSON.stringify({
+              ok: false,
+              code: "ALREADY_CLAIMED",
+              message: "Issue #226056 üzerinde @MohamedIlzam işi üstlendiğini yazmış.",
+            }),
+            stderr: "",
+          });
+        }
+        return {
+          stdout: JSON.stringify({
+            ok: true,
+            handoffId: "hoff_44925_analysis",
+            worktreePath: path.join(tmp, "state", "worktrees", "issue-44925"),
+            agentLabel: "Claude Code (WSL · ACP)",
+          }),
+          stderr: "",
+        };
+      },
+    });
+
+    const store = new WorkCaseStore(":memory:");
+    const arbitrator = new ActionArbitrator({ roboAvailable: false });
+    const liveAdapter = new LiveMutationAdapter({
+      enabled: true,
+      hudRoot: tmp,
+      configSourceRoot: tmp,
+      agentBridge: bridge,
+      runner: async (file, args) => {
+        if (file === "git" && args.includes("status")) {
+          return { stdout: " M dirty.ts\n", stderr: "" };
+        }
+        return { stdout: "", stderr: "" };
+      },
+    });
+    const sidecar = new OdakSahnesiSidecar(store, arbitrator, {
+      liveAdapter,
+      syncSourceRoot: tmp,
+    });
+
+    // 1. Default candidate launch omits --override-claim-check and surfaces clean Turkish JSON error on exit=1!
+    const claimedRes = await sidecar.handleRequest({
+      jsonrpc: "2.0",
+      id: 701,
+      method: "surface.startIssue",
+      params: {
+        intentId: "test_race_block_226056",
+        repo: "openclaw/openclaw",
+        issueNumber: 226056,
+        title: "fix: race lost",
+        targetAgentId: "wsl-claude",
+      },
+    });
+    assert.equal(lastArgs.includes("--override-claim-check"), false);
+    assert.equal(claimedRes.error?.data?.errorCode, "ALREADY_CLAIMED");
+    assert.match(claimedRes.error?.message ?? "", /@MohamedIlzam işi üstlendiğini yazmış/);
+
+    // 2. Opportunity / analysis launch passes --allow-analysis-only and --no-claim
+    shouldRejectExit1 = false;
+    const analysisRes = await sidecar.handleRequest({
+      jsonrpc: "2.0",
+      id: 702,
+      method: "surface.startIssue",
+      params: {
+        intentId: "test_opp_44925",
+        repo: "openclaw/openclaw",
+        issueNumber: 44925,
+        title: "Alt ajan tamamlanma kaybı matrisi",
+        targetAgentId: "wsl-claude",
+        allowAnalysisOnly: true,
+      },
+    });
+    assert.equal(analysisRes.error, undefined);
+    assert.equal(lastArgs.includes("--allow-analysis-only"), true);
+    assert.equal(lastArgs.includes("--no-claim"), true);
+
+    // 3. Force-cleaning a dirty HUD worktree deletes state/worktrees/issue-226056 while NEVER deleting external user worktrees!
+    const raceLostCase = new WorkCase({
+      repo: "openclaw/openclaw",
+      number: 226056,
+      originKind: "issue",
+      caseRole: "issue_work",
+      title: "discarded race-lost worktree",
+      ownership: {
+        activeOwner: {
+          kind: "local",
+          provider: "codex",
+          targetId: "win-codex",
+          label: "Windows Codex",
+          shortLabel: "Yerel · Win-Codex",
+          handoffId: "hoff_226056",
+          worktreePath: dirtyHudWt,
+        },
+        pausedOwners: [
+          {
+            pausedId: "paused_ext_1",
+            owner: {
+              kind: "local",
+              provider: "antigravity",
+              targetId: "antigravity-ide",
+              label: "Antigravity Harici",
+              shortLabel: "Yerel · Antigravity",
+              worktreePath: externalUserWt,
+            },
+            pausedAt: new Date().toISOString(),
+            reason: "Harici kullanıcı dizini",
+            lastHeadSha: null,
+            estimatedBytes: 1024,
+          },
+        ],
+      },
+      gitFacts: { worktreePath: dirtyHudWt },
+    });
+    store.upsertCase(raceLostCase);
+
+    const cleanRes = await sidecar.handleRequest({
+      jsonrpc: "2.0",
+      id: 703,
+      method: "intent.dispatch",
+      params: {
+        intent: {
+          intentId: "test_force_clean_226056",
+          caseKey: "openclaw/openclaw#226056",
+          actionId: "archive_and_clean",
+          expectedHandoffId: "hoff_226056",
+          cleanDisk: true,
+          forceCleanDirty: true,
+        },
+      },
+    });
+    assert.equal(cleanRes.error, undefined);
+    const hudStillExists = await fs.stat(dirtyHudWt).then(() => true).catch(() => false);
+    const extStillExists = await fs.stat(externalUserWt).then(() => true).catch(() => false);
+    assert.equal(hudStillExists, false, "Dirty HUD-managed worktree must be removed when forceCleanDirty=true");
+    assert.equal(extStillExists, true, "External user worktree must NEVER be deleted even with forceCleanDirty=true");
+    store.close();
+    await fs.rm(externalUserWt, { recursive: true, force: true });
+  } finally {
+    await fs.rm(tmp, { recursive: true, force: true });
+  }
+});

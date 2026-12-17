@@ -59,6 +59,21 @@ function shortLocalLabel(targetId: string, label: string): string {
   return "Yerel · OpenClaw";
 }
 
+function tryExtractJsonFromExecError<T>(err: unknown): T | null {
+  if (!err || typeof err !== "object") return null;
+  const rawStdout = (err as { stdout?: unknown }).stdout;
+  if (typeof rawStdout !== "string" || !rawStdout.trim()) return null;
+  const trimmed = rawStdout.trim();
+  const firstBrace = trimmed.indexOf("{");
+  const lastBrace = trimmed.lastIndexOf("}");
+  if (firstBrace < 0 || lastBrace <= firstBrace) return null;
+  try {
+    return JSON.parse(trimmed.slice(firstBrace, lastBrace + 1)) as T;
+  } catch {
+    return null;
+  }
+}
+
 export function composeContextualAgentPrompt(work: WorkCase, intent: IntentMessage): string {
   const custom = (intent.messageText ?? "").trim();
   const prNum = work.prFacts.binding?.number ?? (work.identity.originKind === "pull_request" ? work.identity.number : null);
@@ -349,16 +364,26 @@ export class LocalAgentBridge {
           "--prompt-file",
           tmpPrompt,
         ];
-        const { stdout } = await this.run(process.execPath, args, {
-          cwd: this.stateSourceRoot,
-          timeoutMs: 45_000,
-        });
-        const parsed = JSON.parse(stdout.trim() || "{}") as {
+        let parsed: {
           ok?: boolean;
           code?: string;
           message?: string;
           agentLabel?: string;
         };
+        try {
+          const { stdout } = await this.run(process.execPath, args, {
+            cwd: this.stateSourceRoot,
+            timeoutMs: 45_000,
+          });
+          parsed = JSON.parse(stdout.trim() || "{}");
+        } catch (err) {
+          const fromStdout = tryExtractJsonFromExecError<typeof parsed>(err);
+          if (fromStdout) {
+            parsed = fromStdout;
+          } else {
+            throw err;
+          }
+        }
         if (!parsed.ok) {
           throw Object.assign(
             new Error(parsed.message || "Yerel ajan oturumuna devam talimatı gönderilemedi."),
@@ -432,7 +457,8 @@ export class LocalAgentBridge {
       String(work.identity.number),
       "--agent-id",
       chosenAgent.id,
-      "--override-claim-check",
+      ...(intent.overrideClaimCheck ? ["--override-claim-check"] : []),
+      ...(intent.allowAnalysisOnly && !intent.postClaimComment ? ["--allow-analysis-only"] : []),
       ...(intent.postClaimComment ? [] : ["--no-claim"]),
       ...(tmpLaunchPrompt ? ["--prompt-file", tmpLaunchPrompt] : []),
     ];
@@ -450,7 +476,14 @@ export class LocalAgentBridge {
       cwd: this.stateSourceRoot,
       timeoutMs: 240_000,
     })
-      .then(({ stdout }) => JSON.parse(stdout.trim() || "{}") as LaunchParsedResult)
+      .then(
+        ({ stdout }) => JSON.parse(stdout.trim() || "{}") as LaunchParsedResult,
+        (err) => {
+          const extracted = tryExtractJsonFromExecError<LaunchParsedResult>(err);
+          if (extracted) return extracted;
+          throw err;
+        },
+      )
       .finally(() => {
         if (tmpLaunchPrompt) {
           void fs.rm(tmpLaunchPrompt, { force: true }).catch(() => undefined);

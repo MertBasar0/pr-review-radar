@@ -456,8 +456,11 @@ export interface IntentMessage {
   nextOwner?: AgentOwner;
   targetAgentId?: string;
   postClaimComment?: boolean;
+  allowAnalysisOnly?: boolean;
+  overrideClaimCheck?: boolean;
   pausedId?: string;
   cleanDisk?: boolean;
+  forceCleanDirty?: boolean;
 }
 
 export interface SharedFateReceiptEntry {

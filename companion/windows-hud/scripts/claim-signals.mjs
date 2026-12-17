@@ -10,8 +10,11 @@ export function isBotLogin(login) {
 }
 
 const CLAIM_PATTERNS = [
-  /\b(i['’]?m|i am|we['’]?re|we are)\s+(now\s+)?(working on|looking into|on (this|it)|taking (this|it)|picking (this|it) up|fixing)\b/i,
+  /\b(i['’]?m|i am|we['’]?re|we are)\s+(now\s+)?(working on|looking into|on (this|it)|taking (this|it)|picking (this|it) up|fixing|preparing a (pr|fix|patch))\b/i,
   /\b(i['’]?ll|i will|we['’]?ll|we will|i['’]?m going to|i am going to)\s+(work on (this|it|a fix)|take (this|it)( on)?|pick (this|it) up|fix (this|it)|(open|send|submit|put up|raise) (a |the )?(pr|pull request|fix|patch))\b/i,
+  /\b(i['’]?d|i would|we['’]?d|we would)\s+(like|love)\s+to\s+(work on|take|pick up|grab|fix|tackle)\s+(this|it|a fix)\b/i,
+  /\b(happy|glad)\s+to\s+(work on|take|pick up|fix|put up a (pr|fix|patch))\b/i,
+  /\bstarted\s+working\s+on\s+(this|it|a fix)\b/i,
   /\b(can|may|could) i (take|work on|pick up|grab) (this|it)\b/i,
   /\b(claiming|claimed|i claim|mine to fix)\b/i,
   /\b(assign|assigning)\s+(this\s+)?(to\s+)?me\b/i,

@@ -13,6 +13,7 @@ export interface SurfaceIssuePick {
   title: string;
   url: string;
   suggestedPrompt?: string;
+  allowAnalysisOnly?: boolean;
 }
 
 export interface SurfaceDiscoveryPaneProps {
@@ -225,6 +226,7 @@ export function SurfaceDiscoveryPane({
                               title: opp.title,
                               url: `https://github.com/${brief.repo}/issues/${opp.primaryIssueNumber}`,
                               suggestedPrompt: `${brief.repo}#${opp.primaryIssueNumber} için yüzey fırsatı: ${opp.title}\n\nDetay: ${opp.detail}`,
+                              allowAnalysisOnly: true,
                             })
                           }
                         >
@@ -305,6 +307,7 @@ export function SurfaceDiscoveryPane({
                               url: iss.url,
                               ...(iss.noNewFixPr
                                 ? {
+                                    allowAnalysisOnly: true,
                                     suggestedPrompt: `${brief.repo}#${iss.number} üzerinde 'clawsweeper:no-new-fix-pr' etiketi var. PR açmadan önce kök nedeni ve sahip modül sınırlarını analiz et.`,
                                   }
                                 : {}),

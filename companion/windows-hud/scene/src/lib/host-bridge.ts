@@ -50,6 +50,8 @@ export type SceneToHostEnvelope =
       url?: string;
       targetAgentId: string;
       postClaimComment?: boolean;
+      allowAnalysisOnly?: boolean;
+      overrideClaimCheck?: boolean;
       messageText?: string;
     }
   | { type: "window.setLayoutMode"; mode: LayoutMode | "toggle" }

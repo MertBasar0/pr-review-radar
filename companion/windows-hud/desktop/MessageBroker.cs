@@ -506,6 +506,10 @@ internal sealed class MessageBroker
                 : string.Empty;
             bool postClaimComment = root.TryGetProperty("postClaimComment", out JsonElement clEl) &&
                 clEl.ValueKind == JsonValueKind.True;
+            bool allowAnalysisOnly = root.TryGetProperty("allowAnalysisOnly", out JsonElement anEl) &&
+                anEl.ValueKind == JsonValueKind.True;
+            bool overrideClaimCheck = root.TryGetProperty("overrideClaimCheck", out JsonElement ovEl) &&
+                ovEl.ValueKind == JsonValueKind.True;
             string? messageText = root.TryGetProperty("messageText", out JsonElement mEl) && mEl.ValueKind == JsonValueKind.String
                 ? mEl.GetString()
                 : null;
@@ -522,6 +526,8 @@ internal sealed class MessageBroker
                     url,
                     targetAgentId,
                     postClaimComment,
+                    allowAnalysisOnly,
+                    overrideClaimCheck,
                     messageText,
                     intentId,
                 })

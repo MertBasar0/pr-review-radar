@@ -173,12 +173,14 @@ export function App(): JSX.Element {
   const [chosenAgentId, setChosenAgentId] = useState<string>("win-codex");
   const [pickerPromptText, setPickerPromptText] = useState<string>("");
   const [pickerPostClaim, setPickerPostClaim] = useState<boolean>(false);
+  const [pickerAnalysisOnly, setPickerAnalysisOnly] = useState<boolean>(false);
 
   const [selectedOptionByCase, setSelectedOptionByCase] = useState<Record<string, string>>({});
   const [selectedPubsByCase, setSelectedPubsByCase] = useState<Record<string, string[]>>({});
   const [fixDraftByCase, setFixDraftByCase] = useState<Record<string, string>>({});
   const [freeChatByCase, setFreeChatByCase] = useState<Record<string, string>>({});
   const [cleanDiskChecked, setCleanDiskChecked] = useState(true);
+  const [forceCleanDirtyChecked, setForceCleanDirtyChecked] = useState(true);
 
   const showToast = (kind: "ok" | "err", text: string) => {
     setToast({ kind, text });
@@ -420,8 +422,10 @@ export function App(): JSX.Element {
     if (hasAgyHint && agentTargets.some((t) => t.id === "antigravity-ide")) {
       setChosenAgentId((prev) => prev || "antigravity-ide");
     }
+    const isNoNewFixFailure = /no-new-fix-pr/i.test(activeCase.verdict?.sentence ?? "");
     setPickerPromptText(partial.messageText ?? "");
     setPickerPostClaim(false);
+    setPickerAnalysisOnly(isNoNewFixFailure);
     setAgentPicker({
       kind: "case_intent",
       partial,
@@ -531,6 +535,7 @@ export function App(): JSX.Element {
       dispatchIntent({
         actionId: "archive_and_clean",
         cleanDisk: cleanDiskChecked,
+        forceCleanDirty: cleanDiskChecked && forceCleanDirtyChecked,
       });
       return;
     }
@@ -898,10 +903,13 @@ export function App(): JSX.Element {
             onPickIssueToStart={(pick) => {
               setPickerPromptText(pick.suggestedPrompt ?? "");
               setPickerPostClaim(false);
+              setPickerAnalysisOnly(Boolean(pick.allowAnalysisOnly));
               setAgentPicker({
                 kind: "surface_issue",
                 pick,
-                title: `#${pick.issueNumber} — Sahiplen & Yerel Asistanla Başlat`,
+                title: pick.allowAnalysisOnly
+                  ? `#${pick.issueNumber} — Yerel Analiz / Yeniden Üretim Oturumu Başlat`
+                  : `#${pick.issueNumber} — Sahiplen & Yerel Asistanla Başlat`,
               });
             }}
           />
@@ -1091,6 +1099,8 @@ export function App(): JSX.Element {
                 }
                 cleanDiskChecked={cleanDiskChecked}
                 onToggleCleanDisk={setCleanDiskChecked}
+                forceCleanDirtyChecked={forceCleanDirtyChecked}
+                onToggleForceCleanDirty={setForceCleanDirtyChecked}
                 onPickQuickPrompt={(prompt) =>
                   setFreeChatByCase((prev) => ({
                     ...prev,
@@ -1379,6 +1389,7 @@ export function App(): JSX.Element {
                   dispatchIntent({
                     actionId: "archive_and_clean",
                     cleanDisk: cleanDiskChecked,
+                    forceCleanDirty: cleanDiskChecked && forceCleanDirtyChecked,
                   });
                 }}
               >
@@ -1428,6 +1439,21 @@ export function App(): JSX.Element {
             />
             <span>İzole worktree ve geçici paket dizinlerini diskten temizle</span>
           </label>
+          {cleanDiskChecked ? (
+            <label className="ds-menu-item-title">
+              <input
+                type="checkbox"
+                checked={forceCleanDirtyChecked}
+                onChange={(e) =>
+                  setForceCleanDirtyChecked((e.target as HTMLInputElement).checked)
+                }
+              />
+              <span>
+                Kaydedilmemiş geçici ajan değişiklikleri varsa da izole HUD worktree&apos;sini sil
+                (harici kullanıcı dizinlerine dokunulmaz)
+              </span>
+            </label>
+          ) : null}
         </FocusDialog>
       ) : null}
 
@@ -1472,6 +1498,7 @@ export function App(): JSX.Element {
                       expectedTurnId: activeCase.activeOwner.turnId ?? null,
                       ...current.partial,
                       targetAgentId: chosenAgentId,
+                      allowAnalysisOnly: pickerAnalysisOnly,
                       ...(pickerPromptText.trim() ? { messageText: pickerPromptText.trim() } : {}),
                     },
                   });
@@ -1491,7 +1518,8 @@ export function App(): JSX.Element {
                     title: current.pick.title,
                     url: current.pick.url,
                     targetAgentId: chosenAgentId,
-                    postClaimComment: pickerPostClaim,
+                    postClaimComment: pickerAnalysisOnly ? false : pickerPostClaim,
+                    allowAnalysisOnly: pickerAnalysisOnly,
                     ...(pickerPromptText.trim() ? { messageText: pickerPromptText.trim() } : {}),
                   });
                 }
@@ -1544,7 +1572,27 @@ export function App(): JSX.Element {
           onInput={(e) => setPickerPromptText((e.target as HTMLTextAreaElement).value)}
         />
 
-        {agentPicker?.kind === "surface_issue" && chosenAgentId !== "antigravity-ide" ? (
+        {chosenAgentId !== "antigravity-ide" ? (
+          <label className="ds-menu-item-title">
+            <input
+              type="checkbox"
+              checked={pickerAnalysisOnly}
+              onChange={(e) => {
+                const next = (e.target as HTMLInputElement).checked;
+                setPickerAnalysisOnly(next);
+                if (next) setPickerPostClaim(false);
+              }}
+            />
+            <span>
+              Analiz / yeniden üretim kipinde başlat (<code>no-new-fix-pr</code> ve fırsat
+              issue&apos;larında PR veya sahiplik yorumu açmadan yerelde inceler)
+            </span>
+          </label>
+        ) : null}
+
+        {agentPicker?.kind === "surface_issue" &&
+        chosenAgentId !== "antigravity-ide" &&
+        !pickerAnalysisOnly ? (
           <label className="ds-menu-item-title">
             <input
               type="checkbox"

@@ -103,6 +103,7 @@ function parseArgs(argv) {
     includeTranscript: false,
     noClaim: false,
     overrideClaimCheck: false,
+    allowAnalysisOnly: false,
     dryRun: false,
     json: false,
   };
@@ -137,6 +138,8 @@ function parseArgs(argv) {
       opts.includeTranscript = true;
     } else if (arg === "--override-claim-check") {
       opts.overrideClaimCheck = true;
+    } else if (arg === "--allow-analysis-only") {
+      opts.allowAnalysisOnly = true;
     } else if (arg === "--no-claim") {
       opts.noClaim = true;
     } else if (arg === "--dry-run") {
@@ -443,7 +446,12 @@ export async function detectAgents(config, { persist = true } = {}) {
   return payload;
 }
 
-export async function verifyIssueStillUnclaimed(repo, issueNumber, viewerHandle, { overrideClaimCheck = false } = {}) {
+export async function verifyIssueStillUnclaimed(
+  repo,
+  issueNumber,
+  viewerHandle,
+  { overrideClaimCheck = false, allowAnalysisOnly = false } = {},
+) {
   const { stdout: issueJson } = await runGhResilient([
     "issue",
     "view",
@@ -460,10 +468,11 @@ export async function verifyIssueStillUnclaimed(repo, issueNumber, viewerHandle,
   const labels = (Array.isArray(issue.labels) ? issue.labels : []).map((l) =>
     String(l?.name ?? l),
   );
-  if (labels.some((l) => l.toLowerCase() === "clawsweeper:no-new-fix-pr")) {
+  const hasNoNewFixPr = labels.some((l) => l.toLowerCase() === "clawsweeper:no-new-fix-pr");
+  if (hasNoNewFixPr && !allowAnalysisOnly) {
     return {
       ok: false,
-      reason: `Issue #${issueNumber} üzerine 'clawsweeper:no-new-fix-pr' etiketi eklendi.`,
+      reason: `Issue #${issueNumber} üzerinde 'clawsweeper:no-new-fix-pr' etiketi var (yeni düzeltme PR'ı kapalı; yerel analiz/yeniden üretim için analiz kipinde başlatın).`,
     };
   }
   const viewer = normalizeHandle(viewerHandle);
@@ -484,30 +493,88 @@ export async function verifyIssueStillUnclaimed(repo, issueNumber, viewerHandle,
     if (!overrideClaimCheck && !isBotLogin(c?.author?.login) && isClaimComment(c?.body)) {
       return {
         ok: false,
-        reason: `Issue #${issueNumber} üzerinde @${c?.author?.login} işi üstlendiğini yazmış — çakışmayı önlemek için durduruldu (yanlışsa --override-claim-check).`,
+        reason: `Issue #${issueNumber} üzerinde @${c?.author?.login} işi üstlendiğini yazmış — yarış çakışmasını önlemek için durduruldu.`,
       };
     }
   }
-  const { stdout: prSearchJson } = await runGhResilient([
-    "search",
-    "prs",
-    "--repo",
-    repo,
-    String(issueNumber),
-    "--json",
-    "number,author",
-  ]);
-  const prs = JSON.parse(prSearchJson || "[]");
-  const foreignPrs = (Array.isArray(prs) ? prs : []).filter(
-    (p) => normalizeHandle(p?.author?.login) !== viewer,
-  );
-  if (foreignPrs.length > 0) {
-    return {
-      ok: false,
-      reason: `Issue #${issueNumber} için zaten PR #${foreignPrs[0].number} açılmış.`,
-    };
+
+  // Zero-lag GraphQL timeline check for open cross-referenced / linked PRs (catches PRs opened seconds ago before search index updates!)
+  const slugMatch = /^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/.exec(repo);
+  if (slugMatch && !allowAnalysisOnly) {
+    try {
+      const [, repoOwner, repoName] = slugMatch;
+      const gqlQuery = `query($owner: String!, $name: String!, $num: Int!) {
+        repository(owner: $owner, name: $name) {
+          issue(number: $num) {
+            timelineItems(last: 30, itemTypes: [CROSS_REFERENCED_EVENT, CONNECTED_EVENT]) {
+              nodes {
+                ... on CrossReferencedEvent {
+                  source { __typename ... on PullRequest { number state author { login } } }
+                }
+                ... on ConnectedEvent {
+                  subject { __typename ... on PullRequest { number state author { login } } }
+                }
+              }
+            }
+          }
+        }
+      }`;
+      const { stdout: gqlOut } = await runGhResilient([
+        "api",
+        "graphql",
+        "-f",
+        `owner=${repoOwner}`,
+        "-f",
+        `name=${repoName}`,
+        "-F",
+        `num=${issueNumber}`,
+        "-f",
+        `query=${gqlQuery}`,
+      ]);
+      const gqlParsed = JSON.parse(gqlOut || "{}");
+      const nodes = gqlParsed?.data?.repository?.issue?.timelineItems?.nodes ?? [];
+      for (const n of nodes) {
+        const pr = n?.source?.__typename === "PullRequest" ? n.source : n?.subject?.__typename === "PullRequest" ? n.subject : null;
+        if (
+          pr &&
+          String(pr.state ?? "").toUpperCase() === "OPEN" &&
+          normalizeHandle(pr.author?.login) !== viewer
+        ) {
+          return {
+            ok: false,
+            reason: `Issue #${issueNumber} için zaten açık PR #${pr.number} (@${pr.author?.login ?? "?"}) bulunuyor.`,
+          };
+        }
+      }
+    } catch {
+      // Fall through to search check if GraphQL fails transiently.
+    }
   }
-  return { ok: true, issue, labels, alreadyClaimedByViewer };
+
+  if (!allowAnalysisOnly) {
+    const { stdout: prSearchJson } = await runGhResilient([
+      "search",
+      "prs",
+      "--repo",
+      repo,
+      "--state",
+      "open",
+      String(issueNumber),
+      "--json",
+      "number,author",
+    ]);
+    const prs = JSON.parse(prSearchJson || "[]");
+    const foreignPrs = (Array.isArray(prs) ? prs : []).filter(
+      (p) => normalizeHandle(p?.author?.login) !== viewer,
+    );
+    if (foreignPrs.length > 0) {
+      return {
+        ok: false,
+        reason: `Issue #${issueNumber} için zaten açık PR #${foreignPrs[0].number} (@${foreignPrs[0]?.author?.login ?? "?"}) bulunuyor.`,
+      };
+    }
+  }
+  return { ok: true, issue, labels, alreadyClaimedByViewer, analysisOnly: hasNoNewFixPr && allowAnalysisOnly };
 }
 
 async function canWindowsReachGitHub() {
@@ -686,7 +753,7 @@ async function resolveBaseShaAndPrepareWorktree(repo, localRepoPath, issueNumber
   return { pinnedBaseCommitSha: remoteHeadSha, winWorktreePath: null };
 }
 
-export function buildHandoffArtifacts({
+  export function buildHandoffArtifacts({
   repo,
   issue,
   labels,
@@ -695,6 +762,7 @@ export function buildHandoffArtifacts({
   runtimeWorktreePath,
   operatorLanguage="en",
   operatorPrompt="",
+  analysisOnly=false,
 }) {
   const safeTitle = sanitizeText(issue.title, 110);
   const requestId = `radar-issue-${issue.number}-${Date.now()}`;
@@ -726,9 +794,11 @@ export function buildHandoffArtifacts({
     schemaVersion: "0.2",
     requestId,
     workspaceId: repo,
-    title: `Fix #${issue.number}: ${safeTitle}`.slice(0, 155),
+    title: `${analysisOnly ? "Analyze" : "Fix"} #${issue.number}: ${safeTitle}`.slice(0, 155),
     outcome: [
-      `Investigate and implement a clean root-cause fix for ${repo}#${issue.number}.`,
+      analysisOnly
+        ? `Investigate ${repo}#${issue.number} locally, build an isolated reproduction / root-cause analysis matrix, and report concrete findings without opening a fix PR (issue carries no-new-fix-pr).`
+        : `Investigate and implement a clean root-cause fix for ${repo}#${issue.number}.`,
       runtimeWorktreePath
         ? `Active isolated Git worktree directory: ${runtimeWorktreePath} (work strictly inside this directory; never modify the primary checkout).`
         : "",
@@ -741,7 +811,7 @@ export function buildHandoffArtifacts({
     ]
       .filter(Boolean)
       .join(" "),
-    mode: "implement",
+    mode: analysisOnly ? "investigate" : "implement",
     publisherOwner: "remote_gated",
     gitContext: {
       repoId: repo,
@@ -951,6 +1021,7 @@ async function launchHandoffFlow(opts, config) {
   // 1) Pre-claim race-condition guard
   const raceCheck = await verifyIssueStillUnclaimed(repo, opts.issue, config.viewerHandle, {
     overrideClaimCheck: opts.overrideClaimCheck,
+    allowAnalysisOnly: opts.allowAnalysisOnly && opts.noClaim,
   });
   if (!raceCheck.ok) {
     return {
@@ -1042,6 +1113,7 @@ async function launchHandoffFlow(opts, config) {
     runtimeWorktreePath: runtimeCwd,
     operatorLanguage,
     operatorPrompt,
+    analysisOnly: Boolean(raceCheck.analysisOnly),
   });
 
     const envelopePath = path.join(handoffsDir, `issue-${opts.issue}-envelope.json`);

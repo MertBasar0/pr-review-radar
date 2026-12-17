@@ -239,18 +239,25 @@ export class WorkCaseStore {
         };
       }
 
-      // Append any newly completed agent/system turns from disk that are not yet in SQLite
+      // Append any newly completed agent/system turns from disk that are not yet in SQLite (or upgrade placeholder turn text)
       if (fresh.turns.length > 0) {
-        const knownTurnIds = new Set(existing.turns.map((t) => t.turnId));
-        let addedTurn = false;
+        const existingById = new Map(existing.turns.map((t) => [t.turnId, t]));
+        let changedTurn = false;
         for (const t of fresh.turns) {
-          if (!knownTurnIds.has(t.turnId)) {
+          const prevTurn = existingById.get(t.turnId);
+          if (!prevTurn) {
             existing.turns.push(t);
-            knownTurnIds.add(t.turnId);
-            addedTurn = true;
+            existingById.set(t.turnId, t);
+            changedTurn = true;
+          } else if (
+            prevTurn.markdownReply === "Yerel ajan tur kaydı yüklendi." &&
+            t.markdownReply !== "Yerel ajan tur kaydı yüklendi."
+          ) {
+            prevTurn.markdownReply = t.markdownReply;
+            changedTurn = true;
           }
         }
-        if (addedTurn) {
+        if (changedTurn) {
           existing.updatedAt = nowIso;
         }
       }

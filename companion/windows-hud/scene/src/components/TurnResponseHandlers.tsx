@@ -12,6 +12,8 @@ export interface TurnResponseHandlerProps {
   onChangeFixPromptDraft: (val: string) => void;
   cleanDiskChecked: boolean;
   onToggleCleanDisk: (checked: boolean) => void;
+  forceCleanDirtyChecked: boolean;
+  onToggleForceCleanDirty: (checked: boolean) => void;
   onPickQuickPrompt: (prompt: string) => void;
   onCopyText: (text: string, label: string) => void;
 }
@@ -339,6 +341,8 @@ function LifecycleClosureStageHandler({
   caseView,
   cleanDiskChecked,
   onToggleCleanDisk,
+  forceCleanDirtyChecked,
+  onToggleForceCleanDirty,
 }: TurnResponseHandlerProps): JSX.Element {
   const targets = caseView.responseStage.closureTargets ?? [];
 
@@ -375,6 +379,19 @@ function LifecycleClosureStageHandler({
           />
           <span>İzole worktree ve geçici disk kopyalarını da temizle</span>
         </label>
+        {cleanDiskChecked ? (
+          <label className="ds-menu-item-title">
+            <input
+              type="checkbox"
+              checked={forceCleanDirtyChecked}
+              onChange={(e) => onToggleForceCleanDirty((e.target as HTMLInputElement).checked)}
+            />
+            <span>
+              Kaydedilmemiş geçici ajan değişiklikleri varsa da izole HUD worktree&apos;sini sil
+              (harici kullanıcı dizinlerine dokunulmaz)
+            </span>
+          </label>
+        ) : null}
       </div>
     </section>
   );

@@ -558,22 +558,63 @@ export class LiveMutationAdapter {
         continue;
       }
 
-      const statusOut = (
-        await this.run("git", ["-C", winWt, "status", "--porcelain", "--untracked-files=all"])
-      ).stdout.trim();
-      if (statusOut.length > 0) {
+      // Repair WSL `/mnt/<drive>/...` gitdir link if present so Windows git status & worktree remove succeed cleanly
+      const dotGitPath = path.join(winWt, ".git");
+      try {
+        const rawDot = (await fs.readFile(dotGitPath, "utf8")).trim();
+        const gm = /^gitdir:\s*(\/mnt\/[a-z]\/.+)$/i.exec(rawDot);
+        if (gm?.[1]) {
+          const repairedMeta = toNativeWinPath(gm[1]).replace(/\\/g, "/");
+          const tmpDot = `${dotGitPath}.clean-${randomUUID()}`;
+          await fs.writeFile(tmpDot, `gitdir: ${repairedMeta}\n`, "utf8");
+          await fs.rename(tmpDot, dotGitPath);
+        }
+      } catch {
+        // Proceed even if .git link is missing or already broken.
+      }
+
+      let statusOut = "";
+      let gitCheckBroken = false;
+      try {
+        statusOut = (
+          await this.run("git", ["-C", winWt, "status", "--porcelain", "--untracked-files=all"])
+        ).stdout.trim();
+      } catch {
+        gitCheckBroken = true;
+      }
+
+      if ((statusOut.length > 0 || gitCheckBroken) && !intent.forceCleanDirty) {
         throw Object.assign(
           new Error(
-            `İzole worktree (${path.basename(winWt)}) içinde kaydedilmemiş değişiklikler var; veri kaybını önlemek için silme durduruldu.`,
+            `İzole worktree (${path.basename(winWt)}) içinde kaydedilmemiş değişiklikler var; yine de silmek için kapanış penceresinde zorla temizleme seçeneğini işaretleyin.`,
           ),
           { code: "DIRTY_WORKTREE_PRESERVED" },
         );
       }
 
       if (cfg.localRepoPath) {
-        await this.run("git", ["-C", cfg.localRepoPath, "worktree", "remove", winWt]);
+        const removeArgs = [
+          "-C",
+          cfg.localRepoPath,
+          "worktree",
+          "remove",
+          ...(intent.forceCleanDirty ? ["--force"] : []),
+          winWt,
+        ];
+        try {
+          await this.run("git", removeArgs);
+        } catch {
+          if (!intent.forceCleanDirty) {
+            throw Object.assign(
+              new Error(`git worktree remove başarısız oldu (${path.basename(winWt)}).`),
+              { code: "WORKTREE_REMOVE_FAILED" },
+            );
+          }
+          await fs.rm(winWt, { recursive: true, force: true });
+          await this.run("git", ["-C", cfg.localRepoPath, "worktree", "prune"]).catch(() => undefined);
+        }
       } else {
-        await fs.rm(winWt, { recursive: true, force: false });
+        await fs.rm(winWt, { recursive: true, force: Boolean(intent.forceCleanDirty) });
       }
 
       receipts.push({

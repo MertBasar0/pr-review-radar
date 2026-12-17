@@ -234,6 +234,8 @@ export class OdakSahnesiSidecar {
         const url = req.params?.url ? String(req.params.url) : `https://github.com/${repo}/issues/${issueNumber}`;
         const targetAgentId = String(req.params?.targetAgentId ?? "").trim();
         const postClaimComment = Boolean(req.params?.postClaimComment);
+        const allowAnalysisOnly = Boolean(req.params?.allowAnalysisOnly);
+        const overrideClaimCheck = Boolean(req.params?.overrideClaimCheck);
         const messageText = req.params?.messageText ? String(req.params.messageText) : undefined;
         const intentId = String(req.params?.intentId ?? `surface_start_${Date.now()}`);
 
@@ -249,6 +251,10 @@ export class OdakSahnesiSidecar {
             url,
           });
           this.store.upsertCase(work);
+        } else if (work.bridgeFacts.phase === "failed") {
+          work.bridgeFacts.phase = "idle";
+          work.bridgeFacts.errorCode = null;
+          work.bridgeFacts.errorMessage = null;
         }
 
         const startIntent: IntentMessage = {
@@ -257,6 +263,8 @@ export class OdakSahnesiSidecar {
           actionId: "claim_and_start_local",
           ...(targetAgentId ? { targetAgentId } : {}),
           postClaimComment,
+          allowAnalysisOnly,
+          overrideClaimCheck,
           ...(messageText ? { messageText } : {}),
         };
 
