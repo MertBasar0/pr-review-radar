@@ -6,7 +6,11 @@ import type {
   AutomationStatusView,
   CaseRole,
   DetectedAgentTargetView,
+  HarnessWindowKind,
   IntentMessage,
+  OpenHarnessWindowInfo,
+  PriorAssistantSessionHint,
+  ResumeSessionSpec,
   SecondaryActionView,
   SurfaceDiscoverySnapshot,
   WorkCaseView,
@@ -123,6 +127,33 @@ function readStoredTheme(): HostThemeId {
   return "atlas";
 }
 
+function extractWorktreeBasename(wt?: string | null): string | null {
+  if (!wt) return null;
+  const parts = wt.replace(/\\/g, "/").replace(/\/+$/, "").split("/");
+  return parts.at(-1) || null;
+}
+
+function harnessKindForPriorSession(ps: PriorAssistantSessionHint): HarnessWindowKind {
+  if (ps.assistantKind === "antigravity") return "antigravity";
+  if (ps.assistantKind === "claude") return "claude";
+  if (ps.assistantKind === "codex") return "codex";
+  return "openclaw_terminal";
+}
+
+function harnessKindForActiveOwner(
+  targetId?: string,
+  provider?: string,
+  label?: string,
+): HarnessWindowKind | null {
+  const blob = `${targetId ?? ""} ${provider ?? ""} ${label ?? ""}`.toLowerCase();
+  if (!blob.trim() || blob.includes("local-worktree")) return null;
+  if (blob.includes("antigravity")) return "antigravity";
+  if (blob.includes("openclaw")) return "openclaw_terminal";
+  if (blob.includes("claude")) return "claude";
+  if (blob.includes("codex")) return "codex";
+  return "openclaw_terminal";
+}
+
 function formatSweepClock(iso: string | null): string | null {
   if (!iso) return null;
   const ms = Date.parse(iso);
@@ -144,6 +175,7 @@ export function App(): JSX.Element {
   const [agentTargets, setAgentTargets] = useState<DetectedAgentTargetView[]>([]);
   const [discovery, setDiscovery] = useState<SurfaceDiscoverySnapshot | null>(null);
   const [automation, setAutomation] = useState<AutomationStatusView | null>(null);
+  const [openHarnesses, setOpenHarnesses] = useState<OpenHarnessWindowInfo[]>([]);
   const [discoveryOpen, setDiscoveryOpen] = useState(false);
   const seenAutoPrsRef = useRef<Set<number>>(new Set());
   const autoPrBootstrappedRef = useRef<boolean>(false);
@@ -176,6 +208,7 @@ export function App(): JSX.Element {
 
   const [agentPicker, setAgentPicker] = useState<AgentPickerState | null>(null);
   const [chosenAgentId, setChosenAgentId] = useState<string>("wsl-openclaw:codex");
+  const [chosenResumeSpec, setChosenResumeSpec] = useState<ResumeSessionSpec | null>(null);
   const [pickerPromptText, setPickerPromptText] = useState<string>("");
   const [pickerPostClaim, setPickerPostClaim] = useState<boolean>(false);
   const [pickerAnalysisOnly, setPickerAnalysisOnly] = useState<boolean>(false);
@@ -273,6 +306,9 @@ export function App(): JSX.Element {
         }
         if (msg.payload.discovery !== undefined) {
           setDiscovery(msg.payload.discovery ?? null);
+        }
+        if (Array.isArray(msg.payload.openHarnesses)) {
+          setOpenHarnesses(msg.payload.openHarnesses);
         }
         if (msg.payload.automation !== undefined) {
           const nextAuto = msg.payload.automation ?? null;
@@ -456,9 +492,24 @@ export function App(): JSX.Element {
 
   const openAgentPickerForCase = (partial: Omit<IntentMessage, "intentId" | "caseKey">) => {
     if (!activeCase) return;
-    const hasAgyHint = activeCase.priorSessions?.some((s) => s.assistantKind === "antigravity");
-    if (hasAgyHint && agentTargets.some((t) => t.id === "antigravity-ide")) {
-      setChosenAgentId((prev) => prev || "antigravity-ide");
+    const resumablePrior = activeCase.priorSessions?.find(
+      (s): s is PriorAssistantSessionHint & { assistantKind: "codex" | "claude" } =>
+        s.canContinueInHud && (s.assistantKind === "codex" || s.assistantKind === "claude"),
+    );
+    if (resumablePrior) {
+      setChosenResumeSpec({
+        assistantKind: resumablePrior.assistantKind,
+        sessionId: resumablePrior.sessionId,
+        runtime: resumablePrior.runtime === "wsl" ? "wsl" : "win32",
+        cwd: activeCase.gitFacts.worktreePath ?? resumablePrior.cwd,
+        label: resumablePrior.label,
+      });
+    } else {
+      setChosenResumeSpec(null);
+      const hasAgyHint = activeCase.priorSessions?.some((s) => s.assistantKind === "antigravity");
+      if (hasAgyHint && agentTargets.some((t) => t.id === "antigravity-ide")) {
+        setChosenAgentId((prev) => prev || "antigravity-ide");
+      }
     }
     const isNoNewFixFailure = /no-new-fix-pr/i.test(activeCase.verdict?.sentence ?? "");
     setPickerPromptText(partial.messageText ?? "");
@@ -467,7 +518,52 @@ export function App(): JSX.Element {
     setAgentPicker({
       kind: "case_intent",
       partial,
-      title: `#${activeCase.identity.number} İçin Çalışacak Asistanı Seçin`,
+      title: `#${activeCase.identity.number} İçin Oturuma Devam Et (Resume) veya Asistan Seç`,
+    });
+  };
+
+  const isHarnessWindowOpen = (kind: HarnessWindowKind | null): boolean => {
+    if (!kind) return false;
+    return openHarnesses.some(
+      (h) =>
+        h.harnessKind === kind ||
+        ((kind === "claude" || kind === "codex") && h.harnessKind === "openclaw_terminal"),
+    );
+  };
+
+  const handleFocusHarnessWindow = (
+    kind: HarnessWindowKind,
+    opts?: { titleHint?: string | null; copyText?: string | null },
+  ) => {
+    const wtHint = extractWorktreeBasename(activeCase?.gitFacts.worktreePath);
+    const numHint = activeCase
+      ? String(activeCase.prFacts.binding?.number ?? activeCase.identity.number)
+      : null;
+    bridge.send({
+      type: "harness.focusWindow",
+      harnessKind: kind,
+      worktreeHint: wtHint,
+      numberHint: numHint,
+      titleHint: opts?.titleHint ?? null,
+      copyText: opts?.copyText ?? null,
+    });
+  };
+
+  const handleBindPriorSession = (ps: PriorAssistantSessionHint) => {
+    if (!activeCase || inFlight) return;
+    if (ps.assistantKind !== "codex" && ps.assistantKind !== "claude") return;
+    beginFlight();
+    bridge.send({
+      type: "session.bindResume",
+      intentId: nextIntentId("bind_resume"),
+      caseKey: activeCase.identity.caseKey,
+      resumeSession: {
+        assistantKind: ps.assistantKind,
+        sessionId: ps.sessionId,
+        runtime: ps.runtime === "wsl" ? "wsl" : "win32",
+        cwd: activeCase.gitFacts.worktreePath ?? ps.cwd,
+        label: ps.label,
+      },
     });
   };
 
@@ -477,6 +573,7 @@ export function App(): JSX.Element {
       bridge.isNativeHost &&
       agentTargets.length > 0 &&
       !partial.targetAgentId &&
+      !partial.resumeSession &&
       !activeCase.activeOwner.handoffId &&
       activeCase.activeOwner.kind !== "robo" &&
       AGENT_EXECUTION_ACTIONS.has(partial.actionId);
@@ -641,6 +738,17 @@ export function App(): JSX.Element {
           : "issues"
       }/${activeDisplayNumber}`)
     : "#";
+
+  const activeOwnerHarnessKind = activeCase
+    ? harnessKindForActiveOwner(
+        activeCase.activeOwner.targetId,
+        activeCase.activeOwner.provider,
+        activeCase.activeOwner.label,
+      )
+    : null;
+  const activeOwnerWindowOpen = Boolean(
+    activeCase?.activeOwner.handoffId && isHarnessWindowOpen(activeOwnerHarnessKind),
+  );
 
   const sweepClock = formatSweepClock(lastSweepAt);
 
@@ -997,6 +1105,7 @@ export function App(): JSX.Element {
                 agentTargets[0]?.id ??
                 "wsl-openclaw:codex";
               setChosenAgentId(defaultOpenClaw);
+              setChosenResumeSpec(null);
               setPickerPromptText(pick.suggestedPrompt ?? "");
               setPickerPostClaim(!pick.allowAnalysisOnly);
               setPickerAnalysisOnly(Boolean(pick.allowAnalysisOnly));
@@ -1090,18 +1199,21 @@ export function App(): JSX.Element {
                       <span>danışma: {activeCase.telemetry.consultationTurnCount} tur</span>
                     </>
                   ) : null}
-                  {activeCase.priorSessions && activeCase.priorSessions.length > 0 ? (
-                    <>
-                      <span className="ds-plumbing-sep">·</span>
-                      <span>
-                        geçmiş: {activeCase.priorSessions.map((ps) => ps.label).join(", ")}
-                      </span>
-                    </>
-                  ) : null}
                 </div>
 
                 {!activeCase.archived ? (
                   <div className="ds-hero-tools">
+                    {activeOwnerWindowOpen && activeOwnerHarnessKind ? (
+                      <button
+                        type="button"
+                        className="ds-btn"
+                        title="Bağlı asistanın açık masaüstü penceresini öne getir"
+                        onClick={() => handleFocusHarnessWindow(activeOwnerHarnessKind)}
+                      >
+                        <span>↗ Oturumu öne getir</span>
+                      </button>
+                    ) : null}
+
                     {agentTargets.length > 0 ? (
                       <button
                         type="button"
@@ -1153,6 +1265,76 @@ export function App(): JSX.Element {
                   </div>
                 ) : null}
               </div>
+
+              {!activeCase.archived &&
+              activeCase.priorSessions &&
+              activeCase.priorSessions.length > 0 ? (
+                <div
+                  className="ds-session-bar"
+                  aria-label="Tespit edilen geçmiş harness oturumları ve köprü aksiyonları"
+                >
+                  <span className="ds-label mono">Geçmiş oturumlar:</span>
+                  {activeCase.priorSessions.map((ps) => {
+                    const expectedResumeHandoffId = `resume_${ps.assistantKind}_${ps.sessionId}`;
+                    const isBoundHere =
+                      activeCase.activeOwner.handoffId === expectedResumeHandoffId;
+                    const hKind = harnessKindForPriorSession(ps);
+                    const winOpen = isHarnessWindowOpen(hKind);
+                    return (
+                      <span
+                        key={`${ps.assistantKind}_${ps.sessionId}`}
+                        className="ds-session-chip"
+                      >
+                        <span className="mono">{ps.label}</span>
+                        {ps.canContinueInHud &&
+                        (ps.assistantKind === "codex" || ps.assistantKind === "claude") ? (
+                          isBoundHere ? (
+                            <span className="ds-stamp" data-tone="ok">
+                              KÖPRÜ BAĞLI
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              className="ds-session-act"
+                              disabled={visualBusy}
+                              title={`${ps.label} oturumuna doğrudan resume köprüsü bağla (alttaki mesaj kutusu doğrudan bu oturuma yazar)`}
+                              onClick={() => handleBindPriorSession(ps)}
+                            >
+                              ⇄ Köprü bağla
+                            </button>
+                          )
+                        ) : null}
+                        {winOpen ? (
+                          <button
+                            type="button"
+                            className="ds-session-act"
+                            title={
+                              freeChatValue.trim() && !ps.canContinueInHud
+                                ? `Açık ${ps.label} penceresini masaüstünde öne getir ve yazdığınız mesajı panoya kopyala`
+                                : `Açık ${ps.label} penceresini masaüstünde öne getir`
+                            }
+                            onClick={() => {
+                              const draft =
+                                !ps.canContinueInHud && freeChatValue.trim()
+                                  ? freeChatValue.trim()
+                                  : null;
+                              handleFocusHarnessWindow(hKind, {
+                                titleHint: ps.windowTitleHint,
+                                copyText: draft,
+                              });
+                              if (draft) {
+                                setFreeChatByCase((prev) => ({ ...prev, [caseKey]: "" }));
+                              }
+                            }}
+                          >
+                            ↗ Öne getir
+                          </button>
+                        ) : null}
+                      </span>
+                    );
+                  })}
+                </div>
+              ) : null}
             </section>
 
             {/* LAYER 4A: Scrollable Turn History + Polymorphic TurnResponseHandler */}
@@ -1278,7 +1460,13 @@ export function App(): JSX.Element {
                       id={`free-chat-${activeCase.identity.number}`}
                       className="ds-chat-input"
                       rows={1}
-                      placeholder={`${activeCase.activeOwner.shortLabel} oturumuna serbest mesaj… (Ctrl+Enter)`}
+                      placeholder={
+                        activeCase.activeOwner.handoffId
+                          ? `Doğrudan ${activeCase.activeOwner.label} oturumuna mesaj gönder… (Ctrl+Enter)`
+                          : activeCase.priorSessions?.some((s) => s.canContinueInHud)
+                            ? `Mesaj yazıp mevcut oturuma bağlan (Resume) veya asistan seç… (Ctrl+Enter)`
+                            : `${activeCase.activeOwner.shortLabel} dizininde asistan seçerek mesaj gönder… (Ctrl+Enter)`
+                      }
                       value={freeChatValue}
                       onInput={(e) =>
                         setFreeChatByCase((prev) => ({
@@ -1580,15 +1768,36 @@ export function App(): JSX.Element {
             <button
               type="button"
               className="ds-btn ds-btn-strong"
-              disabled={visualBusy || !chosenAgentId}
+              disabled={visualBusy || (!chosenAgentId && !chosenResumeSpec)}
               onClick={() => {
                 if (!agentPicker) return;
                 const current = agentPicker;
                 setAgentPicker(null);
-                const chosenTargetLabel =
-                  agentTargets.find((t) => t.id === chosenAgentId)?.label ?? chosenAgentId;
                 if (current.kind === "case_intent" && activeCase) {
                   beginFlight();
+                  if (chosenResumeSpec) {
+                    showToast(
+                      "ok",
+                      `#${activeCase.identity.number} için mevcut ${chosenResumeSpec.label ?? chosenResumeSpec.sessionId.slice(0, 8)} oturumuna (resume) görev iletiliyor…`,
+                    );
+                    bridge.send({
+                      type: "intent.dispatch",
+                      intent: {
+                        intentId: nextIntentId(current.partial.actionId),
+                        caseKey: activeCase.identity.caseKey,
+                        expectedHandoffId: activeCase.activeOwner.handoffId ?? null,
+                        expectedTurnId: activeCase.activeOwner.turnId ?? null,
+                        ...current.partial,
+                        resumeSession: chosenResumeSpec,
+                        ...(pickerPromptText.trim()
+                          ? { messageText: pickerPromptText.trim() }
+                          : {}),
+                      },
+                    });
+                    return;
+                  }
+                  const chosenTargetLabel =
+                    agentTargets.find((t) => t.id === chosenAgentId)?.label ?? chosenAgentId;
                   showToast(
                     "ok",
                     `#${activeCase.identity.number} için ${chosenTargetLabel} oturumuna görev iletiliyor…`,
@@ -1610,6 +1819,8 @@ export function App(): JSX.Element {
                   beginFlight();
                   setRoleFilter("all");
                   setSearchQuery("");
+                  const chosenTargetLabel =
+                    agentTargets.find((t) => t.id === chosenAgentId)?.label ?? chosenAgentId;
                   showToast(
                     "ok",
                     `#${current.pick.issueNumber} için ${chosenTargetLabel} oturumu ve izole worktree hazırlanıyor…`,
@@ -1629,9 +1840,11 @@ export function App(): JSX.Element {
                 }
               }}
             >
-              {chosenAgentId === "antigravity-ide"
-                ? "Dizini Aç & Görevi Panoya Kopyala"
-                : "Gerçek Asistan Oturumunu Başlat"}
+              {chosenResumeSpec
+                ? `⇄ Mevcut Oturuma Gönder (${chosenResumeSpec.label ?? "Resume"})`
+                : chosenAgentId === "antigravity-ide"
+                  ? "Dizini Aç & Görevi Panoya Kopyala"
+                  : "Gerçek Asistan Oturumunu Başlat"}
             </button>
           </>
         }
@@ -1639,12 +1852,52 @@ export function App(): JSX.Element {
         <p className="ds-label">
           {agentPicker?.kind === "surface_issue"
             ? `${agentPicker.pick.repo}#${agentPicker.pick.issueNumber} (${agentPicker.pick.title}) için izole çalışma oturumunu hangi yerel asistanla başlatmak istiyorsunuz?`
-            : "Bu çalışma dizininde henüz bağlı bir HUD işçisi yok. Görevi gerçek bir yerel asistana bağlayın veya Antigravity IDE devir paketini kopyalayın:"}
+            : "Tespit edilen geçmiş oturuma doğrudan devam edebilir (Resume), açık pencereyi masaüstünde öne getirebilir veya yeni bir yerel işçi başlatabilirsiniz:"}
         </p>
 
         <div className="ds-option-list" role="radiogroup" aria-label="Hedef yerel asistan listesi">
+          {agentPicker?.kind === "case_intent" && activeCase?.priorSessions
+            ? activeCase.priorSessions
+                .filter(
+                  (ps): ps is PriorAssistantSessionHint & { assistantKind: "codex" | "claude" } =>
+                    ps.canContinueInHud &&
+                    (ps.assistantKind === "codex" || ps.assistantKind === "claude"),
+                )
+                .map((ps) => {
+                  const runtime = ps.runtime === "wsl" ? "wsl" : "win32";
+                  const checked =
+                    chosenResumeSpec?.assistantKind === ps.assistantKind &&
+                    chosenResumeSpec?.sessionId === ps.sessionId &&
+                    chosenResumeSpec?.runtime === runtime;
+                  return (
+                    <button
+                      key={`resume_${ps.assistantKind}_${runtime}_${ps.sessionId}`}
+                      type="button"
+                      role="radio"
+                      aria-checked={checked}
+                      className="ds-option"
+                      onClick={() =>
+                        setChosenResumeSpec({
+                          assistantKind: ps.assistantKind,
+                          sessionId: ps.sessionId,
+                          runtime,
+                          cwd: activeCase.gitFacts.worktreePath ?? ps.cwd,
+                          label: ps.label,
+                        })
+                      }
+                    >
+                      <strong>⇄ Mevcut Oturuma Devam Et (Resume): {ps.label}</strong>
+                      <span className="ds-option-desc mono">
+                        {runtime.toUpperCase()} · Oturum ID: {ps.sessionId.slice(0, 14)}… · Sonraki
+                        serbest mesajlar doğrudan bu oturuma gider
+                      </span>
+                    </button>
+                  );
+                })
+            : null}
+
           {agentTargets.map((target) => {
-            const checked = chosenAgentId === target.id;
+            const checked = !chosenResumeSpec && chosenAgentId === target.id;
             return (
               <button
                 key={target.id}
@@ -1652,18 +1905,46 @@ export function App(): JSX.Element {
                 role="radio"
                 aria-checked={checked}
                 className="ds-option"
-                onClick={() => setChosenAgentId(target.id)}
+                onClick={() => {
+                  setChosenResumeSpec(null);
+                  setChosenAgentId(target.id);
+                }}
               >
                 <strong>{target.label}</strong>
                 <span className="ds-option-desc mono">
                   {target.runtime === "ide"
                     ? "Çalışma dizinini açar ve bağlamlı görev metnini panoya kopyalar"
-                    : `${target.runtime.toUpperCase()} · ${target.transport.toUpperCase()} · clawhandoff işçisi`}
+                    : `${target.runtime.toUpperCase()} · ${target.transport.toUpperCase()} · yeni clawhandoff işçisi`}
                 </span>
               </button>
             );
           })}
         </div>
+
+        {agentPicker?.kind === "case_intent" && activeCase?.priorSessions ? (
+          <div className="ds-quick">
+            {activeCase.priorSessions
+              .filter((ps) => isHarnessWindowOpen(harnessKindForPriorSession(ps)))
+              .map((ps) => (
+                <button
+                  key={`focus_modal_${ps.assistantKind}_${ps.sessionId}`}
+                  type="button"
+                  className="ds-btn"
+                  onClick={() => {
+                    const draft = pickerPromptText.trim() || null;
+                    setAgentPicker(null);
+                    handleFocusHarnessWindow(harnessKindForPriorSession(ps), {
+                      titleHint: ps.windowTitleHint,
+                      copyText: draft,
+                    });
+                  }}
+                >
+                  ↗ Açık {ps.label} penceresini öne getir
+                  {pickerPromptText.trim() ? " (& notu kopyala)" : ""}
+                </button>
+              ))}
+          </div>
+        ) : null}
 
         <label className="ds-label" htmlFor="agent-picker-note">
           Ek yönerge / görev notu (isteğe bağlı):

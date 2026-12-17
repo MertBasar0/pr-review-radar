@@ -31,6 +31,7 @@ internal sealed class SidecarSupervisor : IAsyncDisposable
         "automation.get",
         "automation.set",
         "automation.tick",
+        "session.bindResume",
     };
 
     private readonly HostOptions _options;

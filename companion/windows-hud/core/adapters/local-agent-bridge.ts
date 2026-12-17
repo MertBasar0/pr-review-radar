@@ -6,7 +6,13 @@ import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
-import type { ActionId, ActionReceipt, AgentOwner, IntentMessage } from "../../contracts/types.ts";
+import type {
+  ActionId,
+  ActionReceipt,
+  AgentOwner,
+  IntentMessage,
+  ResumeSessionSpec,
+} from "../../contracts/types.ts";
 import type { WorkCase } from "../domain/work-case.ts";
 import type { CommandRunner } from "./live-mutation-adapter.ts";
 
@@ -137,6 +143,11 @@ export interface LocalAgentBridgeOptions {
     jobFile: string;
     workerLogFile: string;
   }) => Promise<void>;
+  spawnResumeWorker?: (params: {
+    workerScript: string;
+    jobFile: string;
+    workerLogFile: string;
+  }) => Promise<void>;
 }
 
 /**
@@ -150,6 +161,7 @@ export class LocalAgentBridge {
   readonly stateSourceRoot: string;
   private readonly run: CommandRunner;
   private readonly customSpawnWorker?: LocalAgentBridgeOptions["spawnDetachedWorker"];
+  private readonly customSpawnResumeWorker?: LocalAgentBridgeOptions["spawnResumeWorker"];
   private onAsyncCaseUpdated?: (work: WorkCase) => void;
   private readonly fastLaunchWaitMs: number;
 
@@ -157,6 +169,7 @@ export class LocalAgentBridge {
     this.hudRoot = opts.hudRoot;
     this.stateSourceRoot = opts.stateSourceRoot;
     this.customSpawnWorker = opts.spawnDetachedWorker;
+    this.customSpawnResumeWorker = opts.spawnResumeWorker;
     this.onAsyncCaseUpdated = opts.onAsyncCaseUpdated;
     this.fastLaunchWaitMs = opts.fastLaunchWaitMs ?? 650;
     this.run =
@@ -178,12 +191,130 @@ export class LocalAgentBridge {
   }
 
   handlesIntent(work: WorkCase, intent: IntentMessage): boolean {
+    if (intent.resumeSession) {
+      return true;
+    }
     if (intent.actionId === "transfer_ownership" && intent.targetAgentId) {
       return true;
     }
     if (!AGENT_DISPATCH_ACTIONS.has(intent.actionId)) return false;
     if (work.ownership.activeOwner.kind === "robo" && !intent.targetAgentId) return false;
     return true;
+  }
+
+  private buildResumedOwner(work: WorkCase, spec: ResumeSessionSpec, turnNumber: number): AgentOwner {
+    const shortId = spec.sessionId.slice(0, 8);
+    const kindTitle =
+      spec.assistantKind === "claude"
+        ? spec.runtime === "wsl"
+          ? "Claude Code (WSL)"
+          : "Claude Code"
+        : spec.runtime === "wsl"
+          ? "Codex (WSL)"
+          : "Codex";
+    const label = spec.label?.trim() || `${kindTitle} · ${shortId}`;
+    const shortLabel =
+      spec.assistantKind === "claude"
+        ? `Yerel · Claude (${shortId})`
+        : `Yerel · Codex (${shortId})`;
+    return {
+      kind: "local",
+      provider: `${spec.assistantKind}-resume`,
+      targetId: `resume:${spec.assistantKind}:${spec.runtime}`,
+      label,
+      shortLabel,
+      handoffId: `resume_${spec.assistantKind}_${spec.sessionId}`,
+      turnNumber,
+      worktreePath: work.gitFacts.worktreePath ?? spec.cwd ?? null,
+    };
+  }
+
+  async bindPriorSession(
+    work: WorkCase,
+    spec: ResumeSessionSpec,
+    intentId = `bind_resume_${randomUUID()}`,
+  ): Promise<ActionReceipt> {
+    if (!/^[A-Za-z0-9._:-]{6,128}$/.test(spec.sessionId)) {
+      throw Object.assign(new Error("Geçersiz oturum kimliği (sessionId)."), {
+        code: "INVALID_SESSION_ID",
+      });
+    }
+    const now = new Date().toISOString();
+    const nextTurn = Math.max(1, work.ownership.activeOwner.turnNumber ?? 1);
+    const owner = this.buildResumedOwner(work, spec, nextTurn);
+    const effectiveCwd = work.gitFacts.worktreePath ?? spec.cwd ?? null;
+    const normalizedSpec: ResumeSessionSpec = {
+      ...spec,
+      cwd: effectiveCwd,
+      label: owner.label,
+    };
+
+    const handoffsDir = path.join(this.stateSourceRoot, "state", "handoffs");
+    await fs.mkdir(handoffsDir, { recursive: true });
+    const statusFile = path.join(handoffsDir, `session-issue-${work.identity.number}.json`);
+    const prNum =
+      work.prFacts.binding?.number ??
+      (work.identity.originKind === "pull_request" ? work.identity.number : null);
+    const prUrl = work.prFacts.binding?.url ?? work.identity.url ?? null;
+
+    await fs.writeFile(
+      statusFile,
+      `${JSON.stringify(
+        {
+          repo: work.identity.repo,
+          issueNumber: work.identity.number,
+          prNumber: prNum,
+          prUrl,
+          handoffId: owner.handoffId,
+          phase: "settled",
+          targetId: owner.targetId,
+          targetLabel: owner.label,
+          worktreePath: effectiveCwd,
+          turnNumber: nextTurn,
+          resumeEngine: normalizedSpec,
+          updatedAt: now,
+        },
+        null,
+        2,
+      )}\n`,
+      "utf8",
+    );
+
+    if (
+      work.ownership.activeOwner.handoffId &&
+      work.ownership.activeOwner.handoffId !== owner.handoffId
+    ) {
+      work.transferOwnership(
+        owner,
+        `Mevcut ${owner.label} oturumuna doğrudan resume köprüsü bağlandı.`,
+        now,
+      );
+    } else {
+      work.ownership.activeOwner = { ...owner };
+    }
+    work.bridgeFacts.phase = "settled";
+    work.bridgeFacts.errorCode = null;
+    work.bridgeFacts.errorMessage = null;
+    work.appendTurn({
+      turnId: `resume_bind_${intentId}`,
+      handoffId: owner.handoffId!,
+      turnNumber: nextTurn,
+      speaker: "system",
+      ownerKind: "local",
+      ownerLabel: "Oturum Devam (Resume) Köprüsü",
+      markdownReply: `**⇄ ${owner.label}** oturumu bu vakaya bağlandı. Alttaki mesaj kutusuna yazdığınız her mesaj artık doğrudan bu oturum kimliğine (\`${spec.sessionId.slice(0, 12)}…\`) iletilecek.`,
+      createdAt: now,
+    });
+    work.updatedAt = now;
+
+    return {
+      ok: true,
+      intentId,
+      caseKey: work.identity.caseKey,
+      actionId: "transfer_ownership",
+      summary: `${owner.label} oturumuna resume köprüsü bağlandı; serbest mesajlar doğrudan bu oturuma gidecek.`,
+      updatedAt: now,
+    };
   }
 
   private resolveScriptPath(scriptName: string): string {
@@ -327,6 +458,7 @@ export class LocalAgentBridge {
       phase?: string;
       targetId?: string;
       targetLabel?: string;
+      resumeEngine?: ResumeSessionSpec;
     } | null = null;
     try {
       existingSession = JSON.parse(
@@ -334,6 +466,14 @@ export class LocalAgentBridge {
       );
     } catch {
       existingSession = null;
+    }
+
+    const activeResumeSpec: ResumeSessionSpec | null =
+      intent.resumeSession ?? (!intent.targetAgentId ? (existingSession?.resumeEngine ?? null) : null);
+
+    // 1B. Direct CLI Resume Bridge (`codex exec resume <id>` / `claude --resume <id>`)
+    if (activeResumeSpec) {
+      return await this.executeResumedSessionTurn(work, intent, activeResumeSpec, promptText, now);
     }
 
     const hasRealBoundHandoff =
@@ -927,5 +1067,147 @@ export class LocalAgentBridge {
     } finally {
       await logFh.close();
     }
+  }
+
+  private async executeResumedSessionTurn(
+    work: WorkCase,
+    intent: IntentMessage,
+    spec: ResumeSessionSpec,
+    promptText: string,
+    now: string,
+  ): Promise<ActionReceipt> {
+    if (!/^[A-Za-z0-9._:-]{6,128}$/.test(spec.sessionId)) {
+      throw Object.assign(new Error("Geçersiz oturum kimliği (sessionId)."), {
+        code: "INVALID_SESSION_ID",
+      });
+    }
+
+    const workerScript = this.resolveScriptPath("resume-cli-session-worker.mjs");
+    const handoffsDir = path.join(this.stateSourceRoot, "state", "handoffs");
+    await fs.mkdir(handoffsDir, { recursive: true });
+
+    const nextTurn = (work.ownership.activeOwner.turnNumber ?? 0) + 1;
+    const owner = this.buildResumedOwner(work, spec, nextTurn);
+    const effectiveCwd = work.gitFacts.worktreePath ?? spec.cwd ?? null;
+    const normalizedSpec: ResumeSessionSpec = {
+      ...spec,
+      cwd: effectiveCwd,
+      label: owner.label,
+    };
+
+    const turnReplyId = `resume_reply_${work.identity.number}_${nextTurn}_${Date.now()}`;
+    const statusFile = path.join(handoffsDir, `session-issue-${work.identity.number}.json`);
+    const resumeJobFile = path.join(handoffsDir, `resume-job-issue-${work.identity.number}.json`);
+    const workerLogFile = path.join(handoffsDir, `resume-worker-issue-${work.identity.number}.log`);
+    const prNum =
+      work.prFacts.binding?.number ??
+      (work.identity.originKind === "pull_request" ? work.identity.number : null);
+    const prUrl = work.prFacts.binding?.url ?? work.identity.url ?? null;
+
+    await fs.writeFile(
+      resumeJobFile,
+      `${JSON.stringify(
+        {
+          repo: work.identity.repo,
+          issueNumber: work.identity.number,
+          handoffId: owner.handoffId,
+          turnNumber: nextTurn,
+          turnId: turnReplyId,
+          assistantKind: normalizedSpec.assistantKind,
+          sessionId: normalizedSpec.sessionId,
+          runtime: normalizedSpec.runtime,
+          cwd: effectiveCwd,
+          promptText,
+          statusFile,
+          requestedAt: now,
+        },
+        null,
+        2,
+      )}\n`,
+      "utf8",
+    );
+
+    await fs.writeFile(
+      statusFile,
+      `${JSON.stringify(
+        {
+          repo: work.identity.repo,
+          issueNumber: work.identity.number,
+          prNumber: prNum,
+          prUrl,
+          handoffId: owner.handoffId,
+          phase: "running",
+          targetId: owner.targetId,
+          targetLabel: owner.label,
+          worktreePath: effectiveCwd,
+          turnNumber: nextTurn,
+          resumeEngine: normalizedSpec,
+          updatedAt: now,
+        },
+        null,
+        2,
+      )}\n`,
+      "utf8",
+    );
+
+    if (this.customSpawnResumeWorker) {
+      await this.customSpawnResumeWorker({
+        workerScript,
+        jobFile: resumeJobFile,
+        workerLogFile,
+      });
+    } else {
+      const logFh = await fs.open(workerLogFile, "a");
+      try {
+        const child = spawn(process.execPath, [workerScript, "--job", resumeJobFile], {
+          detached: true,
+          stdio: ["ignore", logFh.fd, logFh.fd],
+          windowsHide: true,
+        });
+        await new Promise<void>((resolve, reject) => {
+          child.once("spawn", () => resolve());
+          child.once("error", reject);
+        });
+        child.unref();
+      } finally {
+        await logFh.close();
+      }
+    }
+
+    if (
+      work.ownership.activeOwner.handoffId &&
+      work.ownership.activeOwner.handoffId !== owner.handoffId
+    ) {
+      work.transferOwnership(
+        owner,
+        `Mevcut ${owner.label} oturumuna doğrudan resume turu gönderildi.`,
+        now,
+      );
+    } else {
+      work.ownership.activeOwner = { ...owner };
+    }
+    work.bridgeFacts.phase = "running";
+    work.bridgeFacts.errorCode = null;
+    work.bridgeFacts.errorMessage = null;
+    work.appendTurn({
+      turnId: `resume_user_${intent.intentId}`,
+      handoffId: owner.handoffId!,
+      turnNumber: nextTurn,
+      speaker: "user",
+      ownerKind: "local",
+      ownerLabel: `Operatör → ${owner.shortLabel}`,
+      markdownReply: promptText,
+      createdAt: now,
+    });
+    work.updatedAt = now;
+
+    return {
+      ok: true,
+      intentId: intent.intentId,
+      caseKey: work.identity.caseKey,
+      actionId: intent.actionId,
+      summary: `Mesaj doğrudan mevcut ${owner.label} oturumuna (resume) iletildi ve ajan çalışmaya başladı.`,
+      updatedAt: now,
+    };
   }
 }

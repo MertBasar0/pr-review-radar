@@ -321,11 +321,30 @@ export interface ResponseStagePayload {
   closureTargets?: CleanupTarget[];
 }
 
+export type HarnessWindowKind = "antigravity" | "codex" | "claude" | "openclaw_terminal";
+
+export interface OpenHarnessWindowInfo {
+  harnessKind: HarnessWindowKind;
+  processName: string;
+  pid: number;
+  windowTitle: string;
+}
+
+export interface ResumeSessionSpec {
+  assistantKind: "codex" | "claude";
+  sessionId: string;
+  runtime: "win32" | "wsl";
+  cwd?: string | null;
+  label?: string;
+}
+
 export interface PriorAssistantSessionHint {
   assistantKind: "antigravity" | "codex" | "claude" | "clawhandoff";
   sessionId: string;
+  runtime?: "win32" | "wsl" | "ide";
   label: string;
   summary: string | null;
+  windowTitleHint?: string | null;
   cwd: string | null;
   matchedBy: "worktree" | "pr_number" | "branch";
   lastActivityAt: string;
@@ -514,6 +533,7 @@ export interface IntentMessage {
   consultTurnNumber?: number;
   nextOwner?: AgentOwner;
   targetAgentId?: string;
+  resumeSession?: ResumeSessionSpec;
   postClaimComment?: boolean;
   allowAnalysisOnly?: boolean;
   overrideClaimCheck?: boolean;

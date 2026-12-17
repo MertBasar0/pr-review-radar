@@ -4,6 +4,7 @@ import type {
   AutomationStatusView,
   DetectedAgentTargetView,
   IntentMessage,
+  ResumeSessionSpec,
   SurfaceDiscoverySnapshot,
   WorkCaseView,
 } from "../../contracts/types.ts";
@@ -47,6 +48,7 @@ const ALLOWED_RPC_METHODS: ReadonlySet<string> = new Set([
   "automation.get",
   "automation.set",
   "automation.tick",
+  "session.bindResume",
   "ping",
 ]);
 
@@ -259,6 +261,52 @@ export class OdakSahnesiSidecar {
         }
         const automation = await this.automationPilot.runTick();
         return { jsonrpc: "2.0", id, result: { ok: true, automation } };
+      }
+
+      if (req.method === "session.bindResume") {
+        if (!this.liveAdapter?.agentBridge) {
+          throw Object.assign(new Error("Canlı ajan köprüsü yapılandırılmamış."), {
+            code: "BRIDGE_UNAVAILABLE",
+          });
+        }
+        const caseKey = String(req.params?.caseKey ?? "").trim().toLowerCase();
+        const work = this.store.getCase(caseKey);
+        if (!work) {
+          return {
+            jsonrpc: "2.0",
+            id,
+            error: {
+              code: -32004,
+              message: `Case "${caseKey}" not found.`,
+              data: { errorCode: "CASE_NOT_FOUND" },
+            },
+          };
+        }
+        const rawSpec = (req.params?.resumeSession ?? {}) as Partial<ResumeSessionSpec>;
+        const assistantKind = rawSpec.assistantKind === "claude" ? "claude" : "codex";
+        const runtime = rawSpec.runtime === "wsl" ? "wsl" : "win32";
+        const sessionId = String(rawSpec.sessionId ?? "").trim();
+        const spec: ResumeSessionSpec = {
+          assistantKind,
+          sessionId,
+          runtime,
+          ...(rawSpec.cwd ? { cwd: String(rawSpec.cwd) } : {}),
+          ...(rawSpec.label ? { label: String(rawSpec.label) } : {}),
+        };
+        const intentId = String(req.params?.intentId ?? `bind_resume_${Date.now()}`);
+        const receipt = await this.liveAdapter.agentBridge.bindPriorSession(work, spec, intentId);
+        this.store.upsertCase(work);
+        this.store.recordReceipt(receipt);
+        const [enriched] = await this.enrichViews([this.arbitrator.projectView(work)]);
+        return {
+          jsonrpc: "2.0",
+          id,
+          result: {
+            ok: true,
+            receipt,
+            case: enriched,
+          },
+        };
       }
 
       if (req.method === "surface.get") {

@@ -1301,3 +1301,165 @@ test("F5.8 AutomationPilot defaults to OpenClaw #1, defers self-fix PR authors, 
     await fs.rm(tmp, { recursive: true, force: true });
   }
 });
+
+test("F5.9 Session Resume Bridge binds existing Codex/Claude sessionId and routes free-chat turns directly into that session", async () => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "odak-f5-resume-"));
+  try {
+    await fs.mkdir(path.join(tmp, "scripts"), { recursive: true });
+    await fs.mkdir(path.join(tmp, "state", "handoffs"), { recursive: true });
+    const extWt = path.join(tmp, "oc-218094");
+    await fs.mkdir(extWt, { recursive: true });
+    await fs.writeFile(
+      path.join(tmp, "scripts", "resume-cli-session-worker.mjs"),
+      "// resume worker stub\n",
+      "utf8",
+    );
+
+    const spawnedJobs: Array<{
+      assistantKind: string;
+      sessionId: string;
+      runtime: string;
+      cwd: string;
+      promptText: string;
+      statusFile: string;
+      turnId: string;
+      turnNumber: number;
+    }> = [];
+
+    const bridge = new LocalAgentBridge({
+      hudRoot: tmp,
+      stateSourceRoot: tmp,
+      spawnResumeWorker: async ({ jobFile }) => {
+        const job = JSON.parse(await fs.readFile(jobFile, "utf8"));
+        spawnedJobs.push(job);
+      },
+    });
+
+    const store = new WorkCaseStore(":memory:");
+    const arbitrator = new ActionArbitrator({ roboAvailable: false });
+    const liveAdapter = new LiveMutationAdapter({
+      enabled: true,
+      hudRoot: tmp,
+      configSourceRoot: tmp,
+      agentBridge: bridge,
+    });
+    const sidecar = new OdakSahnesiSidecar(store, arbitrator, {
+      liveAdapter,
+      syncSourceRoot: tmp,
+    });
+
+    const externalPrCase = new WorkCase({
+      repo: "openclaw/openclaw",
+      number: 218390,
+      originKind: "pull_request",
+      caseRole: "authored_pr",
+      title: "fix: keep quiet Codex and Agents API runs from failing on no-match searches",
+      ownership: {
+        activeOwner: {
+          kind: "local",
+          provider: "local-worktree",
+          targetId: "local-worktree",
+          label: "Yerel Çalışma Dizini · oc-218094",
+          shortLabel: "Yerel · oc-218094",
+          handoffId: null,
+          turnNumber: 1,
+          worktreePath: extWt,
+        },
+      },
+      gitFacts: {
+        worktreePath: extWt,
+        externalWorktree: true,
+        branch: "fix/218094-codex-no-match-search",
+      },
+      prFacts: {
+        binding: {
+          number: 218390,
+          url: "https://github.com/openclaw/openclaw/pull/218390",
+          branch: "fix/218094-codex-no-match-search",
+          base: "main",
+          fork: null,
+          author: "MertBasar0",
+        },
+        state: "open",
+        mergeState: "CLEAN",
+      },
+    });
+    store.upsertCase(externalPrCase);
+
+    // 1. Bind existing Codex sessionId via `session.bindResume`
+    const bindRes = await sidecar.handleRequest({
+      jsonrpc: "2.0",
+      id: 901,
+      method: "session.bindResume",
+      params: {
+        intentId: "bind_codex_218390",
+        caseKey: "openclaw/openclaw#218390",
+        resumeSession: {
+          assistantKind: "codex",
+          sessionId: "0199aabb-ccdd-eeff-0011-223344556677",
+          runtime: "win32",
+          label: "Codex · 0199aabb",
+        },
+      },
+    });
+    assert.equal(bindRes.error, undefined);
+    const afterBind = store.getCase("openclaw/openclaw#218390");
+    assert.equal(
+      afterBind?.ownership.activeOwner.handoffId,
+      "resume_codex_0199aabb-ccdd-eeff-0011-223344556677",
+    );
+
+    // 2. Sending a free-chat turn now dispatches DIRECTLY into that bound sessionId without asking for targetAgentId!
+    const chatRes = await sidecar.handleRequest({
+      jsonrpc: "2.0",
+      id: 902,
+      method: "intent.dispatch",
+      params: {
+        intent: {
+          intentId: "resume_chat_1",
+          caseKey: "openclaw/openclaw#218390",
+          actionId: "send_free_turn_message",
+          expectedHandoffId: "resume_codex_0199aabb-ccdd-eeff-0011-223344556677",
+          messageText: "ClawSweeper yorumundaki rank-up maddesini uygula.",
+        },
+      },
+    });
+    assert.equal(chatRes.error, undefined);
+    assert.equal(spawnedJobs.length, 1);
+    assert.equal(spawnedJobs[0]?.assistantKind, "codex");
+    assert.equal(spawnedJobs[0]?.sessionId, "0199aabb-ccdd-eeff-0011-223344556677");
+    assert.equal(spawnedJobs[0]?.cwd, extWt);
+    assert.match(spawnedJobs[0]?.promptText ?? "", /rank-up maddesini uygula/);
+    assert.equal(store.getCase("openclaw/openclaw#218390")?.bridgeFacts.phase, "running");
+
+    // 3. Simulate resumed CLI worker completing on disk -> syncFromLegacyHudRoot appends reply turn & settles card!
+    const completedStatus = JSON.parse(await fs.readFile(spawnedJobs[0]!.statusFile, "utf8"));
+    completedStatus.phase = "settled";
+    completedStatus.turnId = spawnedJobs[0]!.turnId;
+    completedStatus.turnNumber = spawnedJobs[0]!.turnNumber;
+    completedStatus.lastReplySummary =
+      "Rank-up düzeltmesi `oc-218094` dalında tamamlandı ve testler doğrulandı.";
+    await fs.writeFile(
+      spawnedJobs[0]!.statusFile,
+      JSON.stringify(completedStatus, null, 2),
+      "utf8",
+    );
+
+    const listRes = await sidecar.handleRequest({
+      jsonrpc: "2.0",
+      id: 903,
+      method: "cases.list",
+      params: { resync: true },
+    });
+    assert.equal(listRes.error, undefined);
+    const settled = store.getCase("openclaw/openclaw#218390");
+    assert.equal(settled?.bridgeFacts.phase, "settled");
+    assert.ok(
+      settled?.turns.some((t) => /Rank-up düzeltmesi `oc-218094` dalında tamamlandı/.test(t.markdownReply)),
+      "Completed reply from resumed Codex session must appear on the PR card",
+    );
+    store.close();
+  } finally {
+    await fs.rm(tmp, { recursive: true, force: true });
+  }
+});

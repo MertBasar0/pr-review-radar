@@ -757,8 +757,13 @@ export async function readLegacyHudState(hudRoot: string): Promise<WorkCase[]> {
     // Build uncut Turn Transcript
     const turns: AssistantTurnEnvelope[] = [];
     if (localRow && activeOwner.kind === "local") {
-      const actualReply = localFullReply ?? asStr(localRow.summary);
-      if (actualReply || (bridgeFacts.phase !== "starting" && bridgeFacts.phase !== "running")) {
+      const actualReply =
+        localFullReply ?? asStr(localRow.summary) ?? asStr(localRow.lastReplySummary);
+      const isIdleResumeBinding = Boolean(asObj(localRow.resumeEngine)) && !actualReply;
+      if (
+        !isIdleResumeBinding &&
+        (actualReply || (bridgeFacts.phase !== "starting" && bridgeFacts.phase !== "running"))
+      ) {
         const replyBody = actualReply ?? "Yerel ajan tur kaydı yüklendi.";
         turns.push({
           turnId: asStr(localRow.turnId) ?? `legacy_local_t${asNum(localRow.turnNumber) ?? 1}`,

@@ -2,7 +2,10 @@ import type {
   ActionReceipt,
   AutomationStatusView,
   DetectedAgentTargetView,
+  HarnessWindowKind,
   IntentMessage,
+  OpenHarnessWindowInfo,
+  ResumeSessionSpec,
   SurfaceDiscoverySnapshot,
   WorkCaseView,
 } from "../../../contracts/types.ts";
@@ -23,6 +26,7 @@ export interface HostStatePayload {
   agentTargets?: DetectedAgentTargetView[] | null;
   discovery?: SurfaceDiscoverySnapshot | null;
   automation?: AutomationStatusView | null;
+  openHarnesses?: OpenHarnessWindowInfo[] | null;
   selectedCaseKey?: string | null;
   layoutMode?: LayoutMode;
   windowWidthDip?: number;
@@ -63,6 +67,20 @@ export type SceneToHostEnvelope =
       intervalSec?: number;
     }
   | { type: "automation.tick" }
+  | {
+      type: "session.bindResume";
+      intentId: string;
+      caseKey: string;
+      resumeSession: ResumeSessionSpec;
+    }
+  | {
+      type: "harness.focusWindow";
+      harnessKind: HarnessWindowKind;
+      worktreeHint?: string | null;
+      numberHint?: string | null;
+      titleHint?: string | null;
+      copyText?: string | null;
+    }
   | { type: "window.setLayoutMode"; mode: LayoutMode | "toggle" }
   | { type: "window.setTheme"; theme: HostThemeId }
   | { type: "window.setTopmost"; topmost: boolean }

@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -11,14 +12,19 @@ export interface ExternalSessionScanPaths {
   antigravityBrainDir?: string;
   codexSessionsDir?: string;
   claudeProjectsDir?: string;
+  wslCodexSessionsDir?: string | null;
+  wslClaudeProjectsDir?: string | null;
+  winClaudeCliAvailable?: boolean;
   hudRoot?: string;
 }
 
 interface IndexedExternalSession {
   assistantKind: "antigravity" | "codex" | "claude";
   sessionId: string;
+  runtime: "win32" | "wsl" | "ide";
   label: string;
   summary: string | null;
+  windowTitleHint: string | null;
   cwd: string | null;
   cwdNorm: string | null;
   lastActivityAt: string;
@@ -118,8 +124,13 @@ export class ExternalSessionDiscovery {
   private readonly antigravityBrainDir: string;
   private readonly codexSessionsDir: string;
   private readonly claudeProjectsDir: string;
+  private readonly explicitWslCodexDir: string | null | undefined;
+  private readonly explicitWslClaudeDir: string | null | undefined;
+  private readonly scanAutoWsl: boolean;
+  private readonly winClaudeCliAvailable: boolean;
   private readonly hudRoot: string | null;
 
+  private wslHomeUncPromise: Promise<string | null> | null = null;
   private cache: { expiresAt: number; sessions: IndexedExternalSession[] } | null = null;
   private readonly cacheTtlMs: number;
 
@@ -129,8 +140,54 @@ export class ExternalSessionDiscovery {
       paths.antigravityBrainDir ?? path.join(home, ".gemini", "antigravity", "brain");
     this.codexSessionsDir = paths.codexSessionsDir ?? path.join(home, ".codex", "sessions");
     this.claudeProjectsDir = paths.claudeProjectsDir ?? path.join(home, ".claude", "projects");
+    this.explicitWslCodexDir = paths.wslCodexSessionsDir;
+    this.explicitWslClaudeDir = paths.wslClaudeProjectsDir;
+    // Only auto-probe \\wsl.localhost when caller did not isolate scan dirs for a unit test
+    this.scanAutoWsl =
+      process.platform === "win32" &&
+      paths.codexSessionsDir === undefined &&
+      paths.claudeProjectsDir === undefined;
+    this.winClaudeCliAvailable =
+      paths.winClaudeCliAvailable ??
+      (paths.claudeProjectsDir !== undefined
+        ? true
+        : this.detectWinClaudeCliSync());
     this.hudRoot = paths.hudRoot ?? null;
     this.cacheTtlMs = cacheTtlMs;
+  }
+
+  private detectWinClaudeCliSync(): boolean {
+    const pathEnv = process.env.PATH ?? "";
+    for (const seg of pathEnv.split(path.delimiter)) {
+      if (!seg) continue;
+      if (
+        existsSync(path.join(seg, "claude.exe")) ||
+        existsSync(path.join(seg, "claude.cmd"))
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private async resolveWslHomeUnc(): Promise<string | null> {
+    if (!this.scanAutoWsl) return null;
+    if (!this.wslHomeUncPromise) {
+      this.wslHomeUncPromise = (async () => {
+        const user = path.basename(os.homedir());
+        for (const distro of ["Ubuntu-E", "Ubuntu", "Ubuntu-24.04", "Ubuntu-22.04"]) {
+          const candidate = `\\\\wsl.localhost\\${distro}\\home\\${user}`;
+          try {
+            const st = await fs.stat(candidate);
+            if (st.isDirectory()) return candidate;
+          } catch {
+            // Try next distro name.
+          }
+        }
+        return null;
+      })();
+    }
+    return this.wslHomeUncPromise;
   }
 
   invalidateCache(): void {
@@ -216,13 +273,29 @@ export class ExternalSessionDiscovery {
       return this.cache.sessions;
     }
 
-    const [agy, codex, claude] = await Promise.all([
+    const wslHome = await this.resolveWslHomeUnc();
+    const wslCodexDir =
+      this.explicitWslCodexDir !== undefined
+        ? this.explicitWslCodexDir
+        : wslHome
+          ? path.join(wslHome, ".codex", "sessions")
+          : null;
+    const wslClaudeDir =
+      this.explicitWslClaudeDir !== undefined
+        ? this.explicitWslClaudeDir
+        : wslHome
+          ? path.join(wslHome, ".claude", "projects")
+          : null;
+
+    const [agy, winCodex, wslCodex, winClaude, wslClaude] = await Promise.all([
       this.scanAntigravitySessions(),
-      this.scanCodexSessions(),
-      this.scanClaudeSessions(),
+      this.scanCodexSessions(this.codexSessionsDir, "win32"),
+      wslCodexDir ? this.scanCodexSessions(wslCodexDir, "wsl") : Promise.resolve([]),
+      this.scanClaudeSessions(this.claudeProjectsDir, "win32", this.winClaudeCliAvailable),
+      wslClaudeDir ? this.scanClaudeSessions(wslClaudeDir, "wsl", true) : Promise.resolve([]),
     ]);
 
-    const sessions = [...agy, ...codex, ...claude].sort(
+    const sessions = [...agy, ...winCodex, ...wslCodex, ...wslClaude, ...winClaude].sort(
       (a, b) => b.lastActivityMs - a.lastActivityMs,
     );
     this.cache = { expiresAt: now + this.cacheTtlMs, sessions };
@@ -270,8 +343,10 @@ export class ExternalSessionDiscovery {
       results.push({
         assistantKind: "antigravity",
         sessionId: item.id,
+        runtime: "ide",
         label: `Antigravity · ${item.id.slice(0, 8)}`,
         summary: artifactNames ? `Artefaktlar: ${artifactNames.slice(0, 90)}` : null,
+        windowTitleHint: null,
         cwd: null,
         cwdNorm: null,
         lastActivityAt: new Date(sample.mtimeMs).toISOString(),
@@ -283,9 +358,12 @@ export class ExternalSessionDiscovery {
     return results;
   }
 
-  private async scanCodexSessions(): Promise<IndexedExternalSession[]> {
+  private async scanCodexSessions(
+    baseDir: string,
+    runtime: "win32" | "wsl",
+  ): Promise<IndexedExternalSession[]> {
     const results: IndexedExternalSession[] = [];
-    const recentFiles = await listRecentJsonlFiles(this.codexSessionsDir, 4, 25);
+    const recentFiles = await listRecentJsonlFiles(baseDir, 4, 25);
 
     for (const f of recentFiles) {
       const sample = await readBoundedHeadAndTail(f.filePath, 8_192, 16_384);
@@ -308,11 +386,17 @@ export class ExternalSessionDiscovery {
         }
       }
 
+      const wtBase = cwd ? path.basename(cwd.replace(/\\/g, "/")) : null;
       results.push({
         assistantKind: "codex",
         sessionId,
-        label: `Codex · ${sessionId.slice(0, 8)}`,
-        summary: cwd ? `Dizin: ${path.basename(cwd)}` : null,
+        runtime,
+        label:
+          runtime === "wsl"
+            ? `Codex (WSL) · ${sessionId.slice(0, 8)}`
+            : `Codex · ${sessionId.slice(0, 8)}`,
+        summary: wtBase ? `Dizin: ${wtBase}` : null,
+        windowTitleHint: wtBase,
         cwd,
         cwdNorm: normPath(cwd),
         lastActivityAt: new Date(sample.mtimeMs).toISOString(),
@@ -324,11 +408,15 @@ export class ExternalSessionDiscovery {
     return results;
   }
 
-  private async scanClaudeSessions(): Promise<IndexedExternalSession[]> {
+  private async scanClaudeSessions(
+    baseDir: string,
+    runtime: "win32" | "wsl",
+    canContinueInHud: boolean,
+  ): Promise<IndexedExternalSession[]> {
     const results: IndexedExternalSession[] = [];
     let projDirs;
     try {
-      projDirs = await fs.readdir(this.claudeProjectsDir, { withFileTypes: true });
+      projDirs = await fs.readdir(baseDir, { withFileTypes: true });
     } catch {
       return results;
     }
@@ -336,7 +424,7 @@ export class ExternalSessionDiscovery {
     const recentFiles: Array<{ projName: string; filePath: string; mtimeMs: number }> = [];
     for (const d of projDirs) {
       if (!d.isDirectory()) continue;
-      const pDir = path.join(this.claudeProjectsDir, d.name);
+      const pDir = path.join(baseDir, d.name);
       let files;
       try {
         files = await fs.readdir(pDir, { withFileTypes: true });
@@ -367,17 +455,23 @@ export class ExternalSessionDiscovery {
         cwd = cwdMatch[1].replace(/\\\\/g, "\\");
       }
 
+      const wtBase = cwd ? path.basename(cwd.replace(/\\/g, "/")) : null;
       results.push({
         assistantKind: "claude",
         sessionId,
-        label: `Claude Code · ${sessionId.slice(0, 8)}`,
+        runtime,
+        label:
+          runtime === "wsl"
+            ? `Claude Code (WSL) · ${sessionId.slice(0, 8)}`
+            : `Claude Desktop · ${sessionId.slice(0, 8)}`,
         summary: `Proje: ${item.projName.slice(-42)}`,
+        windowTitleHint: wtBase,
         cwd,
         cwdNorm: normPath(cwd) ?? item.projName.toLowerCase(),
         lastActivityAt: new Date(sample.mtimeMs).toISOString(),
         lastActivityMs: sample.mtimeMs,
         searchBlob: `${item.projName}\n${sample.head}\n${sample.tail}`.toLowerCase(),
-        canContinueInHud: true,
+        canContinueInHud,
       });
     }
     return results;
@@ -432,8 +526,10 @@ export class ExternalSessionDiscovery {
             matched.push({
               assistantKind: s.assistantKind,
               sessionId: s.sessionId,
+              runtime: s.runtime,
               label: s.label,
               summary: s.summary,
+              windowTitleHint: s.windowTitleHint ?? wtBase,
               cwd: s.cwd,
               matchedBy,
               lastActivityAt: s.lastActivityAt,

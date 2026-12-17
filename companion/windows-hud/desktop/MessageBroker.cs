@@ -28,6 +28,8 @@ internal sealed class MessageBroker
         "surface.startIssue",
         "automation.set",
         "automation.tick",
+        "session.bindResume",
+        "harness.focusWindow",
     };
 
     private static readonly HashSet<string> AllowedActionIds = new(StringComparer.Ordinal)
@@ -71,6 +73,7 @@ internal sealed class MessageBroker
     private readonly Func<(string LayoutMode, double WidthDip, bool Topmost, bool HighContrast)> _readWindowMetrics;
     private readonly Action<int> _onYourTurnCountUpdated;
     private readonly Action<string, string>? _onNativeNotification;
+    private readonly Func<string, string?, string?, string?, FocusHarnessResult>? _focusHarnessWindow;
     private readonly bool _smokeTest;
 
     private string? _selectedCaseKey;
@@ -90,6 +93,7 @@ internal sealed class MessageBroker
         Func<(string LayoutMode, double WidthDip, bool Topmost, bool HighContrast)> readWindowMetrics,
         Action<int> onYourTurnCountUpdated,
         Action<string, string>? onNativeNotification = null,
+        Func<string, string?, string?, string?, FocusHarnessResult>? focusHarnessWindow = null,
         bool smokeTest = false)
     {
         _sidecar = sidecar;
@@ -102,6 +106,7 @@ internal sealed class MessageBroker
         _readWindowMetrics = readWindowMetrics;
         _onYourTurnCountUpdated = onYourTurnCountUpdated;
         _onNativeNotification = onNativeNotification;
+        _focusHarnessWindow = focusHarnessWindow;
         _smokeTest = smokeTest;
     }
 
@@ -219,6 +224,14 @@ internal sealed class MessageBroker
 
             case "automation.tick":
                 await HandleAutomationTickAsync().ConfigureAwait(false);
+                break;
+
+            case "session.bindResume":
+                await HandleBindResumeAsync(root).ConfigureAwait(false);
+                break;
+
+            case "harness.focusWindow":
+                HandleFocusHarnessWindow(root);
                 break;
         }
     }
@@ -377,6 +390,10 @@ internal sealed class MessageBroker
         _onYourTurnCountUpdated(yourTurn);
 
         var metrics = _readWindowMetrics();
+        object openHarnesses = _smokeTest
+            ? Array.Empty<OpenHarnessWindowDto>()
+            : HarnessWindowActivator.ListOpenHarnesses();
+
         string envelope = JsonSerializer.Serialize(new
         {
             type = "host.state",
@@ -386,6 +403,7 @@ internal sealed class MessageBroker
                 agentTargets = agentTargetsEl.ValueKind == JsonValueKind.Undefined ? (object?)null : agentTargetsEl,
                 discovery = discoveryEl.ValueKind == JsonValueKind.Undefined ? (object?)null : discoveryEl,
                 automation = automationEl.ValueKind == JsonValueKind.Undefined ? (object?)null : automationEl,
+                openHarnesses,
                 selectedCaseKey = _selectedCaseKey,
                 layoutMode = metrics.LayoutMode,
                 windowWidthDip = metrics.WidthDip,
@@ -673,6 +691,123 @@ internal sealed class MessageBroker
         {
             PostIntentError("AUTOMATION_TICK_EXCEPTION", ex.Message);
         }
+    }
+
+    private async Task HandleBindResumeAsync(JsonElement root)
+    {
+        try
+        {
+            string caseKey = root.TryGetProperty("caseKey", out JsonElement ckEl) && ckEl.ValueKind == JsonValueKind.String
+                ? (ckEl.GetString() ?? string.Empty)
+                : string.Empty;
+            string intentId = root.TryGetProperty("intentId", out JsonElement idEl) && idEl.ValueKind == JsonValueKind.String
+                ? (idEl.GetString() ?? $"bind_resume_{Guid.NewGuid():N}")
+                : $"bind_resume_{Guid.NewGuid():N}";
+
+            if (!root.TryGetProperty("resumeSession", out JsonElement resumeEl) || resumeEl.ValueKind != JsonValueKind.Object)
+            {
+                PostIntentError("INVALID_RESUME_SPEC", "Eksik resumeSession bilgisi.");
+                return;
+            }
+
+            using JsonDocument rpcDoc = await _sidecar
+                .CallAsync("session.bindResume", new
+                {
+                    caseKey,
+                    intentId,
+                    resumeSession = resumeEl,
+                })
+                .ConfigureAwait(false);
+
+            if (rpcDoc.RootElement.TryGetProperty("error", out JsonElement errEl))
+            {
+                string msg = errEl.TryGetProperty("message", out JsonElement m)
+                    ? (m.GetString() ?? "Oturum köprüsü bağlanamadı.")
+                    : "Oturum köprüsü bağlanamadı.";
+                PostIntentError("BIND_RESUME_ERROR", msg);
+                return;
+            }
+
+            JsonElement result = rpcDoc.RootElement.GetProperty("result");
+            JsonElement receipt = result.GetProperty("receipt");
+            JsonElement updatedCase = result.TryGetProperty("case", out JsonElement c) ? c : default;
+
+            string resultMsg = JsonSerializer.Serialize(new
+            {
+                type = "host.intentResult",
+                payload = new
+                {
+                    ok = true,
+                    receipt,
+                    updatedCase = updatedCase.ValueKind == JsonValueKind.Undefined ? (object?)null : updatedCase,
+                    idempotentReplay = false,
+                },
+            });
+            _postJsonToScene(resultMsg);
+        }
+        catch (Exception ex)
+        {
+            PostIntentError("BIND_RESUME_EXCEPTION", ex.Message);
+        }
+    }
+
+    private void HandleFocusHarnessWindow(JsonElement root)
+    {
+        string harnessKind = root.TryGetProperty("harnessKind", out JsonElement hkEl) && hkEl.ValueKind == JsonValueKind.String
+            ? (hkEl.GetString() ?? string.Empty)
+            : string.Empty;
+        string? worktreeHint = root.TryGetProperty("worktreeHint", out JsonElement wtEl) && wtEl.ValueKind == JsonValueKind.String
+            ? wtEl.GetString()
+            : null;
+        string? numberHint = root.TryGetProperty("numberHint", out JsonElement numEl) && numEl.ValueKind == JsonValueKind.String
+            ? numEl.GetString()
+            : null;
+        string? titleHint = root.TryGetProperty("titleHint", out JsonElement thEl) && thEl.ValueKind == JsonValueKind.String
+            ? thEl.GetString()
+            : null;
+        string? copyText = root.TryGetProperty("copyText", out JsonElement cpEl) && cpEl.ValueKind == JsonValueKind.String
+            ? cpEl.GetString()
+            : null;
+
+        bool copied = false;
+        if (!string.IsNullOrWhiteSpace(copyText) && copyText.Length <= 32_768)
+        {
+            _writeClipboard(copyText);
+            copied = true;
+        }
+
+        FocusHarnessResult res = _focusHarnessWindow is not null
+            ? _focusHarnessWindow(harnessKind, worktreeHint, numberHint, titleHint)
+            : HarnessWindowActivator.FocusWindow(harnessKind, worktreeHint, numberHint, titleHint);
+
+        if (!res.Ok)
+        {
+            PostIntentError("HARNESS_NOT_OPEN", res.Summary);
+            return;
+        }
+
+        string summary = copied
+            ? $"{res.Summary} (Mesajınız panoya kopyalandı; Ctrl+V ile yapıştırabilirsiniz.)"
+            : res.Summary;
+
+        string okJson = JsonSerializer.Serialize(new
+        {
+            type = "host.intentResult",
+            payload = new
+            {
+                ok = true,
+                receipt = new
+                {
+                    ok = true,
+                    intentId = $"focus_{Guid.NewGuid():N}",
+                    caseKey = _selectedCaseKey ?? string.Empty,
+                    actionId = "transfer_ownership",
+                    summary,
+                    updatedAt = DateTimeOffset.UtcNow.ToString("O"),
+                },
+            },
+        });
+        _postJsonToScene(okJson);
     }
 
     private void PostIntentError(string errorCode, string message)

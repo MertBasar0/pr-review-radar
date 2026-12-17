@@ -23,6 +23,7 @@ public partial class MainWindow : Window
     private string _activeTheme = "atlas";
     private bool _allowRealClose;
     private bool _webViewReady;
+    private bool _suspendedTopmostForExternalFocus;
 
     internal MainWindow(HostOptions options)
     {
@@ -58,9 +59,11 @@ public partial class MainWindow : Window
             () => Dispatcher.Invoke(ReadWindowMetrics),
             count => Dispatcher.Invoke(() => _tray?.UpdateYourTurnBadge(count)),
             (title, body) => Dispatcher.Invoke(() => _tray?.ShowBalloonNotification(title, body)),
+            (kind, wt, num, titleHint) => Dispatcher.Invoke(() => FocusExternalHarnessWindow(kind, wt, num, titleHint)),
             smokeTest: options.SmokeTest);
 
         Loaded += OnMainWindowLoaded;
+        Activated += OnMainWindowActivated;
         SizeChanged += OnMainWindowSizeChanged;
         LocationChanged += OnMainWindowLocationChanged;
         SystemParameters.StaticPropertyChanged += OnSystemParametersChanged;
@@ -205,10 +208,48 @@ public partial class MainWindow : Window
 
     private void SetTopmost(bool topmost)
     {
+        _suspendedTopmostForExternalFocus = false;
         Topmost = topmost;
         UpdateTopmostVisual();
         _tray?.UpdateTopmostChecked(topmost);
         _broker.BroadcastWindowMetrics();
+    }
+
+    private void OnMainWindowActivated(object? sender, EventArgs e)
+    {
+        if (_suspendedTopmostForExternalFocus)
+        {
+            _suspendedTopmostForExternalFocus = false;
+            Topmost = true;
+        }
+    }
+
+    private FocusHarnessResult FocusExternalHarnessWindow(
+        string harnessKind,
+        string? worktreeHint,
+        string? numberHint,
+        string? titleHint)
+    {
+        var metrics = ReadWindowMetrics();
+        bool wasWideTopmost = Topmost && metrics.LayoutMode == "wide";
+        if (wasWideTopmost)
+        {
+            _suspendedTopmostForExternalFocus = true;
+            Topmost = false;
+        }
+
+        FocusHarnessResult res = HarnessWindowActivator.FocusWindow(
+            harnessKind,
+            worktreeHint,
+            numberHint,
+            titleHint);
+
+        if (!res.Ok && wasWideTopmost)
+        {
+            _suspendedTopmostForExternalFocus = false;
+            Topmost = true;
+        }
+        return res;
     }
 
     private void ApplyNativeShellTheme(string theme)
