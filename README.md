@@ -2,6 +2,12 @@
 
 An [OpenClaw Agent Template](https://clawhub.ai/mertbasar0/templates/pr-review-radar) (plus an optional [Windows HUD · Focus Stage](companion/windows-hud/README.md)) that turns noisy GitHub pull request queues, CI check statuses, mergeability states, surface history, and unclaimed candidate issues into a compact, deterministic action radar.
 
+## Windows HUD · Focus Stage
+
+[**Download for Windows x64 · ZIP**](https://github.com/MertBasar0/pr-review-radar/releases/download/hud-v2026.12.18.1/Radar-HUD-2026.12.18.1-win-x64.zip) · [Setup and updates](companion/windows-hud/START-HERE.md) · [Release notes](https://github.com/MertBasar0/pr-review-radar/releases/tag/hud-v2026.12.18.1)
+
+Extract the ZIP and double-click **Start-Radar.cmd**. The launcher detects your GitHub CLI account and guides you through repository selection. You can track PRs without a local clone. The app needs Node.js 24+, Git, GitHub CLI, .NET 10 Desktop Runtime x64 and WebView2. The Windows build is optional for template users.
+
 ## Capabilities
 
 1. **Four-Tier PR Action Radar (`pr-radar-engine.mjs` + `resolve-mergeability.mjs`):**
@@ -38,7 +44,7 @@ See [`companion/windows-hud/README.md`](companion/windows-hud/README.md) for set
 ## Safety Model
 
 - **Structured metadata & untrusted-data isolation:** Tier classification and candidate vetting rely strictly on structured GitHub fields; all PR/issue titles, bodies, and comments are sanitized and framed as untrusted evidence.
-- **Read-only background sweeps:** Background sweeps execute strictly read-only `gh` / GraphQL `query` operations. Issue ownership comments are posted **only** when explicitly confirmed by the operator in the HUD preview box, after verifying no rival claim or PR arrived.
+- **Background sweeps** read GitHub data. The Windows automation pilot starts off. Once you enable it, the pilot can claim issues, run a worker, push to your fork and open PRs without further confirmation.
 - **Paused schedules by default:** Bundled template cron automations ship with `enabled: false` and `delivery.mode: "none"`.
 
 ## License

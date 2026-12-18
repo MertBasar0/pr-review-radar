@@ -2,9 +2,15 @@
 
 ## Focus Stage / Odak Sahnesi · 2026.12.18.1
 
+[**Download the Windows ZIP**](https://github.com/MertBasar0/pr-review-radar/releases/download/hud-v2026.12.18.1/Radar-HUD-2026.12.18.1-win-x64.zip) · [First launch and updates](START-HERE.md)
+
+Extract the entire package to a writable folder and open **Start-Radar.cmd**. The portable build includes the compiled UI and desktop host. GitHub source archives require the build below.
+
+### Build from source
+
 Run on Windows x64 with Node.js 24+, Git, authenticated GitHub CLI, WebView2, PowerShell 7, pnpm and the .NET 10 SDK (Desktop Runtime for a prebuilt host). Configure Clawhandoff and a worker for local tasks. Robo is disabled in the standard launcher.
 
-1. From this folder, create `state/config.json` using the configuration example below. Set your GitHub handle, repositories and `handoff.localRepoPath` to a local clone. Check `gh auth status`.
+1. In `companion/windows-hud`, check `gh auth status` and sign in if needed.
 2. Build and test from PowerShell.
 
    ```powershell
@@ -13,7 +19,7 @@ Run on Windows x64 with Node.js 24+, Git, authenticated GitHub CLI, WebView2, Po
    node --test "core/test/*.test.ts"
    ```
 
-3. Start `Baslat-OdakSahnesi.cmd` or `bin/pr-radar.exe`. Optionally run `./Install-Shortcuts.ps1`. Open the same database again to show a hidden window. Use **Exit** in the tray before replacing files. Back up `state/` with Radar closed.
+3. Run `Start-Radar.cmd` to initialize your account and repository, then launch the app. Optionally run `./Install-Shortcuts.ps1`. Open the same database again to show a hidden window. Use **Exit** in the tray before replacing files. Back up `state/` with Radar closed.
 4. Use the header to change language (Turkish or English), theme, palette and width. Agent replies, user text and historical records retain their original language. Some diagnostics and task templates remain in Turkish.
 
 The pilot is opt-in. Once enabled, it scans, claims, starts the selected worker, pushes and opens a PR without another prompt. A lost create response is reconciled against the author, branch and commit. The pilot does not independently certify a passing test suite. Manual publication retains its existing approval flow.
