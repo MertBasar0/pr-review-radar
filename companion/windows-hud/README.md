@@ -6,6 +6,14 @@
 
 Extract the entire package to a writable folder and open **Start-Radar.cmd**. The portable build includes the compiled UI and desktop host. GitHub source archives require the build below.
 
+### English screenshots
+
+Sample PRs in the two Atlas themes show a conflict handoff and a request for CI approval.
+
+[![Conflict handoff in Atlas Graphite](screenshots/2026.12.18.1/conflict.png)](screenshots/2026.12.18.1/conflict.png)
+
+[![CI approval in Atlas](screenshots/2026.12.18.1/approval.png)](screenshots/2026.12.18.1/approval.png)
+
 ### Build from source
 
 Run on Windows x64 with Node.js 24+, Git, authenticated GitHub CLI, WebView2, PowerShell 7, pnpm and the .NET 10 SDK (Desktop Runtime for a prebuilt host). Configure Clawhandoff and a worker for local tasks. Robo is disabled in the standard launcher.

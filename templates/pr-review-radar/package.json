@@ -1,6 +1,8 @@
 {
   "name": "@mertbasar0/pr-review-radar",
   "version": "0.2.0",
+  "description": "Triage GitHub pull requests into four queues: blockers, ready to land, reviews waiting on you, and overlapping work. The optional Windows HUD puts CI, merge conflicts, assistant replies and the next action on one screen. Follow a case across Claude Code and Codex sessions, or use the template on its own.",
+  "homepage": "https://github.com/MertBasar0/pr-review-radar",
   "license": "MIT",
   "type": "module",
   "openclaw": {
