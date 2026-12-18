@@ -58,7 +58,7 @@ function FreeConversationStageHandler({
     <section className="ds-panel" aria-label={ui("Serbest konuşma önerileri ve CI onay notu")}>
       <div className="ds-panel-head">
         <span>{ui("Serbest konuşma · hızlı başlangıç")}</span>
-        <span className="ds-panel-sub">{caseView.activeDomainLabel}</span>
+        <span className="ds-panel-sub">{ui(caseView.activeDomainLabel)}</span>
       </div>
 
       {stage.ciApprovalNote ? (
@@ -229,7 +229,7 @@ function DraftApprovalStageHandler({
     <section className="ds-panel" aria-label={ui("Yayın taslağı onayı")}>
       <div className="ds-panel-head">
         <span>{ui("Yayın taslakları ·")} {pubs.length}</span>
-        <span className="ds-panel-sub">{ui("ajan doğrudan GitHub&apos;a yazmaz")}</span>
+        <span className="ds-panel-sub">{ui("ajan doğrudan GitHub'a yazmaz")}</span>
       </div>
 
       {pubs.length === 0 ? (
@@ -388,7 +388,7 @@ function LifecycleClosureStageHandler({
               onChange={(e) => onToggleForceCleanDirty((e.target as HTMLInputElement).checked)}
             />
             <span>
-              {ui("Kaydedilmemiş geçici ajan değişiklikleri varsa da izole HUD worktree&apos;sini sil (harici kullanıcı dizinlerine dokunulmaz)")}
+              {ui("Kaydedilmemiş geçici ajan değişiklikleri varsa da izole HUD worktree'sini sil (harici kullanıcı dizinlerine dokunulmaz)")}
             </span>
           </label>
         ) : null}

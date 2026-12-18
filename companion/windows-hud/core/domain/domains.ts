@@ -172,6 +172,11 @@ export class IntakeDomain extends WorkDomain {
       return "stand_down_duplicate";
     }
     if (work.ownership.isUnassigned()) {
+      if (work.prFacts.binding && work.prFacts.ciState === "action_required" &&
+          work.prFacts.state === "open" && work.prFacts.mergeState !== "DIRTY" &&
+          !work.prFacts.pendingReviewFeedback && work.identity.caseRole !== "reviewed_pr") {
+        return "prepare_ci_approval_request";
+      }
       return "claim_and_start_local";
     }
     return null;

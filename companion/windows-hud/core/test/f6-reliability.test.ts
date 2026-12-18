@@ -19,11 +19,17 @@ test("F6.2 GitHub gate, workflow approval, pending, cancelled, failing and revie
   const pr = work.prFacts;
   const gate = {context:"openclaw/ci-gate",state:"FAILURE"};
   readHeadChecks(pr,[gate]);
+  assert.equal(pr.ciState,"gate_failed");
   assert.equal(arb.projectView(work).verdict.stamp,"CI KAPISI");
   assert.equal(arb.projectView(work).primaryAction?.actionId,"open_pr");
   readHeadChecks(pr,[gate,{conclusion:"ACTION_REQUIRED",workflowName:"CI"},{conclusion:"ACTION_REQUIRED",workflowName:"CI"}]);
   assert.equal(pr.actionRequiredWorkflowCount,1);
   assert.equal(pr.ciState,"action_required");
+  const view = arb.projectView(work);
+  assert.equal(view.primaryAction?.actionId,"prepare_ci_approval_request");
+  assert.equal(view.urgency,"waiting");
+  assert.equal(view.responseStage.mode,"free_conversation");
+  assert.match(view.responseStage.ciApprovalNote ?? "", /#42/);
   readHeadChecks(pr,[gate,{name:"test",conclusion:"FAILURE"}]);
   assert.equal(pr.ciState,"failing");
   assert.equal(pr.gateOnly,false);

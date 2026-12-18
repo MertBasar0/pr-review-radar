@@ -32,5 +32,6 @@ export function ui(value: string): string {
     .replace(/ oturumu sonraki yönlendirmeni bekliyor\.$/, " is waiting for instructions.")
     .replace(/ GitHub yayın taslağı senin onayını bekliyor\.$/, " drafts ready for approval.")
     .replace("Kontroller ve yorumlar", "Checks and comments")
+    .replace("fork workflow onay bekliyor", "fork workflows need approval")
     .replace("iş akışı onay bekliyor", "workflows need approval");
 }

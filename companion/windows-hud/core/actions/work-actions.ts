@@ -413,12 +413,12 @@ export function buildActionCatalog(): ReadonlyMap<ActionId, WorkAction> {
     new WorkAction({
       actionId: "prepare_ci_approval_request",
       domainId: "pull_request",
-      requiredOwner: "active_owner",
+      requiredOwner: "any",
       placement: "primary",
       responseMode: "free_conversation",
       mutatesGitHub: false,
       canExecute: (w) =>
-        !w.ownership.isUnassigned() &&
+        Boolean(w.prFacts.binding) &&
         !w.archived &&
         w.identity.caseRole !== "reviewed_pr" &&
         w.prFacts.ciState === "action_required" &&
@@ -427,7 +427,7 @@ export function buildActionCatalog(): ReadonlyMap<ActionId, WorkAction> {
         verb: "CI onay notunu kopyala",
         detail: `PR #${w.prFacts.binding?.number ?? w.identity.number} · ${w.prFacts.actionRequiredWorkflowCount || 1} fork workflow onay bekliyor`,
         rationale:
-          "ci-gate bir kod hatasından değil, fork workflow'ları maintainer onayı (action_required) beklediği için duruyor; ajana boşuna yama ürettirme.",
+          "GitHub çalıştırma onayı bekliyor. Hazır notu kopyalayıp bir maintainer ile paylaşabilirsin.",
       }),
     }),
     new WorkAction({

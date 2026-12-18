@@ -2025,7 +2025,13 @@ a:hover {
   }
 }
 
-.ds-topbar-tools { min-width: 0; flex-shrink: 1; overflow-x: auto; scrollbar-width: thin; }
+.ds-topbar-tools { min-width: 0; flex-shrink: 0; }
+.ds-topbar-tools .ds-link { padding-inline: 5px; }
+@media (max-width: 1090px) {
+  .ds-topbar { flex-wrap: wrap; flex-basis: auto; padding-block: 4px; gap: 4px; }
+  .ds-topbar-tools { flex-wrap: wrap; max-width: 100%; }
+}
+
 .ds-topbar-tools > * { flex-shrink: 0; white-space: nowrap; }
 .ds-app[data-layout="compact"] .ds-topbar { flex-wrap: wrap; flex-basis: auto; gap: 3px; padding-block: 4px; }
 .ds-app[data-layout="compact"] .ds-topbar-tools { flex-wrap: wrap; width: 100%; }

@@ -1826,7 +1826,7 @@ export function App(): JSX.Element {
                 }
               />
               <span>
-                {ui("Kaydedilmemiş geçici ajan değişiklikleri varsa da izole HUD worktree&apos;sini sil (harici kullanıcı dizinlerine dokunulmaz)")}
+                {ui("Kaydedilmemiş geçici ajan değişiklikleri varsa da izole HUD worktree'sini sil (harici kullanıcı dizinlerine dokunulmaz)")}
               </span>
             </label>
           ) : null}
@@ -2058,7 +2058,7 @@ export function App(): JSX.Element {
               }}
             />
             <span>
-              {ui("Analiz / yeniden üretim kipinde başlat (")}<code>no-new-fix-pr</code> {ui("ve fırsat issue&apos;larında PR veya sahiplik yorumu açmadan yerelde inceler)")}
+              {ui("Analiz / yeniden üretim kipinde başlat (")}<code>no-new-fix-pr</code> {ui("ve fırsat issue'larında PR veya sahiplik yorumu açmadan yerelde inceler)")}
             </span>
           </label>
         ) : null}

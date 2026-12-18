@@ -404,7 +404,7 @@ export class ActionArbitrator {
     primary: PrimaryCtaView | null,
     proposal?: AssistantTurnProposal,
   ): ResponseStagePayload {
-    const mode = primary?.responseMode ?? "free_conversation";
+    let mode = primary?.responseMode ?? "free_conversation";
     const supportsInlineFreeChat = !work.archived && (!work.ownership.isUnassigned() || primary?.actionId === "compose_message");
 
     const rawPubs: PublicationDraftSpec[] | undefined =
@@ -457,6 +457,7 @@ export class ActionArbitrator {
       };
     });
 
+    if (mode === "draft_approval" && !scrubbedPubs?.length) mode = "free_conversation";
     const options =
       proposal?.options ??
       (primary?.actionId === "stand_down_duplicate" && work.bridgeFacts.duplicateThirdPartyPrNumber
@@ -531,7 +532,8 @@ export class ActionArbitrator {
       failing: `! ${pr.failingCheckNames[0] ?? "GitHub CI başarısız"}`,
       pending: "◷ GitHub CI sürüyor",
       action_required: `◷ ${pr.actionRequiredWorkflowCount || 1} iş akışı onay bekliyor`,
-      unknown: pr.gateOnly ? "! ci-gate" : "? GitHub CI bilinmiyor",
+      gate_failed: "! ci-gate",
+      unknown: "? GitHub CI bilinmiyor",
     }[pr.ciState];
 
     const mergeSummary = work.prFacts.mergeState

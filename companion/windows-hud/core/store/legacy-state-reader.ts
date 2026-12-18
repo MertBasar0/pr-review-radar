@@ -148,7 +148,7 @@ export function readHeadChecks(pr: PullRequestFacts, rollup: unknown): void {
   pr.actionRequiredWorkflowCount = approvals.size;
   if (failures.size) pr.ciState = "failing";
   else if (approvals.size) pr.ciState = "action_required";
-  else if (pr.gateOnly) pr.ciState = "unknown";
+  else if (pr.gateOnly) pr.ciState = "gate_failed";
   else if (pending) pr.ciState = "pending";
   else pr.ciState = passed && !incomplete ? "passing" : "unknown";
 }

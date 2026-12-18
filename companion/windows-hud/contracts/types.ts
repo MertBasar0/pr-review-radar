@@ -216,7 +216,7 @@ export interface PullRequestFacts {
   mergeState: "CLEAN" | "DIRTY" | "BEHIND" | "BLOCKED" | "UNKNOWN" | null;
   gateOnly?: boolean;
   reviewDecision?: string | null;
-  ciState: "passing" | "failing" | "action_required" | "pending" | "unknown";
+  ciState: "passing" | "gate_failed" | "failing" | "action_required" | "pending" | "unknown";
   actionRequiredWorkflowCount: number;
   failingCheckNames: string[];
   clawSweeperRating: string | null;

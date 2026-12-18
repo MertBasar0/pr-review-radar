@@ -147,7 +147,7 @@ export function SurfaceDiscoveryPane({
 
         {/* 1. 5-Gate Vetted Clean Candidates */}
         <div>
-          <h2>{ui("5 kapı onaylı temiz aday issue&apos;lar ·")} {candidates.length}</h2>
+          <h2>{ui("5 kapı onaylı temiz aday issue'lar ·")} {candidates.length}</h2>
           {candidates.length === 0 ? (
             <p className="ds-label">
               {ui("Şu an kuyrukta yeni 5-kapı onaylı aday yok; aşağıdaki yüzey fırsatlarını inceleyebilir veya yukarıdan yeni bir yüzey taratabilirsin.")}
@@ -205,7 +205,7 @@ export function SurfaceDiscoveryPane({
                           })
                         }
                       >
-                        {ui("Sahiplen &amp; başlat")}
+                        {ui("Sahiplen & başlat")}
                       </button>
                     )}
                     <h3>{cand.title}</h3>
@@ -266,7 +266,7 @@ export function SurfaceDiscoveryPane({
             </div>
 
             <div>
-              <h2>{ui("Yüzeydeki açık issue&apos;lar ·")} {brief.openIssues.length}</h2>
+              <h2>{ui("Yüzeydeki açık issue'lar ·")} {brief.openIssues.length}</h2>
               <div className="ds-disc-list">
                 {brief.openIssues.map((iss: SurfaceOpenIssueView) => {
                   const alreadyActive = activeIssueNumbers.has(iss.number);

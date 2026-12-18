@@ -177,7 +177,7 @@ export function AutomationPanel({
         </div>
 
         <p className="ds-label ds-auto-note">
-          {ui("Otomasyon açıkken her dakika temiz adayları tarar (aktif PR katılımcılarının kendi issue&apos;ları için kısa self-fix penceresi bırakır); temiz aday bulduğunda ek onay sormadan GitHub sahiplik bildirimi gönderir, seçili OpenClaw işçisiyle izole worktree üzerinde düzeltmeyi hazırlar ve doğrulama kapıları temizse PR açar.")}
+          {ui("Otomasyon açıkken her dakika temiz adayları tarar (aktif PR katılımcılarının kendi issue'ları için kısa self-fix penceresi bırakır); temiz aday bulduğunda ek onay sormadan GitHub sahiplik bildirimi gönderir, seçili OpenClaw işçisiyle izole worktree üzerinde düzeltmeyi hazırlar ve doğrulama kapıları temizse PR açar.")}
         </p>
 
         <div className="ds-auto-stats" aria-label={ui("Otomasyon oturum sayaçları")}>
@@ -204,7 +204,7 @@ export function AutomationPanel({
       {openedPrs.length > 0 ? (
         <div className="ds-auto-section">
           <div className="ds-panel-head">
-            <span>{ui("OTOMASYON TARAFINDAN AÇILAN PR&apos;LAR (")}{openedPrs.length})</span>
+            <span>{ui("OTOMASYON TARAFINDAN AÇILAN PR'LAR (")}{openedPrs.length})</span>
             <span className="ds-panel-sub">{ui("Doğrudan incelemeye hazır")}</span>
           </div>
           <div className="ds-rows">
@@ -257,7 +257,7 @@ export function AutomationPanel({
         {operations.length === 0 ? (
           <div className="ds-panel-body">
             <span className="ds-label">
-              {ui("Henüz bu oturumda başlatılmış bir otomasyon işlemi yok. &ldquo;Otomasyonu başlat&rdquo; ile 60 saniyelik tarama döngüsünü devreye alabilirsiniz.")}
+              {ui("Henüz bu oturumda başlatılmış bir otomasyon işlemi yok. “Otomasyonu başlat” ile 60 saniyelik tarama döngüsünü devreye alabilirsiniz.")}
             </span>
           </div>
         ) : (
