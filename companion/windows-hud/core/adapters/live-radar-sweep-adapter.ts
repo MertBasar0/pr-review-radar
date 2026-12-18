@@ -689,7 +689,7 @@ export class LiveRadarSweepAdapter {
       const focusRel = `state/${slug}-focus.json`;
       const mergeabilityRel = `state/${slug}-mergeability.json`;
 
-      const [authoredList, coauthoredList, reviewsList, recentList] = await Promise.all([
+      const [authoredList, coauthoredList, reviewsList, recentList, approvalHeads] = await Promise.all([
         this.runGhJsonArray([
           "pr",
           "list",
@@ -744,7 +744,15 @@ export class LiveRadarSweepAdapter {
           "--json",
           "number,title,url,isDraft,author,headRefName,headRefOid,labels,files,updatedAt,createdAt",
         ]),
+        // A missing API permission or a partial page is not evidence of approval.
+        this.runGhJsonArray(["api", `repos/${repo}/actions/runs?status=action_required&per_page=100`,
+          "--jq", "[.workflow_runs[] | select(.event == \"pull_request\") | .head_sha]"], 6000).catch(() => null),
       ]);
+      for (const pr of [...(authoredList ?? []), ...(coauthoredList ?? [])] as Record<string, unknown>[]) {
+        if (pr?.headRefOid && approvalHeads) {
+          pr.waitingApprovalRuns = approvalHeads.filter(sha => sha === pr.headRefOid).length;
+        }
+      }
 
       const openNumsInRepo = new Set<number>();
       for (const [rel, arr] of [

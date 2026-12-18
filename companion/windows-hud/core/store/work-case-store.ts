@@ -198,6 +198,16 @@ export class WorkCaseStore {
         existing.prFacts = { ...fresh.prFacts };
       }
 
+      // A worktree can be switched to another PR outside Radar. An automatically
+      // discovered owner is only valid while discovery still matches this branch.
+      if (existing.ownership.activeOwner.provider === "local-worktree" &&
+          !existing.ownership.activeOwner.handoffId) {
+        existing.ownership.activeOwner = { ...fresh.ownership.activeOwner };
+        existing.gitFacts = { ...fresh.gitFacts };
+        if (!fresh.gitFacts.worktreePath) {
+          existing.turns = existing.turns.filter(t => t.handoffId !== "local_worktree_detected");
+        }
+      }
       if (fresh.gitFacts.worktreePath) {
         existing.gitFacts.worktreePath = fresh.gitFacts.worktreePath;
         existing.gitFacts.externalWorktree = fresh.gitFacts.externalWorktree;
@@ -239,6 +249,11 @@ export class WorkCaseStore {
         };
       }
 
+      // Radar discovery summaries describe the current snapshot. Do not retain
+      // obsolete auto-generated branch associations as historical agent replies.
+      const currentNotes = new Set(fresh.turns.map(t => t.turnId));
+      existing.turns = existing.turns.filter(t =>
+        t.speaker !== "system" || !/^radar_(wt|pr|consult|rev)_/.test(t.turnId) || currentNotes.has(t.turnId));
       // Append any newly completed agent/system turns from disk that are not yet in SQLite (or upgrade placeholder turn text)
       if (fresh.turns.length > 0) {
         const existingById = new Map(existing.turns.map((t) => [t.turnId, t]));
@@ -250,6 +265,7 @@ export class WorkCaseStore {
             existingById.set(t.turnId, t);
             changedTurn = true;
           } else if (
+            (t.turnId.startsWith("radar_") && prevTurn.markdownReply !== t.markdownReply) ||
             prevTurn.markdownReply === "Yerel ajan tur kaydı yüklendi." &&
             t.markdownReply !== "Yerel ajan tur kaydı yüklendi."
           ) {

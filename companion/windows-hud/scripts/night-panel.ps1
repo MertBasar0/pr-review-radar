@@ -1,5 +1,6 @@
 # Session list for the Windows HUD. This projection only reads local records.
 . "$PSScriptRoot/agent-guidance.ps1"
+. "$PSScriptRoot/relay-work.ps1"
 . "$PSScriptRoot/robo-pr-scope.ps1"
 
 function New-NightAction($Code,$Label,$Effect,$Next) {
@@ -400,12 +401,12 @@ function Invoke-NightPrimary($m,$Pal) {
     if ($turn) {Start-RoboVerificationRead $m.row.context $m.record $turn $mode '' $true}
     return
   }
-  if ($code -in @('localVerification','localVerificationStatus')) {Open-RoboLocalVerification $m.row.context $m.record;return}
+  if ($code -in @('localVerification','localVerificationStatus')) {if ($code -eq 'localVerificationStatus'){Set-RelayEvidence $m.key $true};Open-RoboLocalVerification $m.row.context $m.record;return}
   if ($code -eq 'inspectPatch') {
     Start-RoboWorkCommand $m.row.context 'inspect-pr-scope' @('--expected-handoff-id',$m.record.handoffId,'--expected-turn-id',$m.record.turnId,'--expected-sha',$m.head)
     return
   }
-  if ($code -eq 'detail') {Set-NightSelected $m.key;return}
+  if ($code -eq 'detail') {Set-RelayEvidence $m.key $true;Set-NightSelected $m.key $false;return}
   if ($code -eq 'refreshPr') {Start-BackgroundSweep;return}
   if ($code -eq 'approvalMessage') {
     if($m.local){Invoke-NightLocalAction 'approval' $m.record $null;return}
@@ -434,7 +435,7 @@ function Show-NightMenu($anchor,$m,$Pal) {
   $send=[Windows.Controls.MenuItem]::new();$send.Header=Get-WorkText 'Görev ve yayın' 'Task and publication'
   $remove=[Windows.Controls.MenuItem]::new();$remove.Header=Get-WorkText 'Arşiv ve temizlik' 'Archive and cleanup'
   $expand=[Windows.Controls.MenuItem]::new();$expand.Header=Get-WorkText 'Kart ayrıntıları' 'Card details'
-  $expand.Add_Click({Set-NightSelected $m.key $false}.GetNewClosure());[void]$open.Items.Add($expand)
+  $expand.Add_Click({Set-RelayEvidence $m.key $true;Set-NightSelected $m.key $false}.GetNewClosure());[void]$open.Items.Add($expand)
   $tree=New-NightDetail $m $Pal $true
   $seen=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
   [void]$seen.Add([string]$m.action.label)
@@ -476,26 +477,21 @@ function Add-NightCard($Panel,$m,$Pal,[bool]$Condensed=$false) {
   $frame.Padding=[Windows.Thickness]::new(10,7,10,7);$frame.Margin=[Windows.Thickness]::new(0,0,0,7)
   [Windows.Automation.AutomationProperties]::SetAutomationId($frame,('NightCard-'+$m.key))
   $stack=[Windows.Controls.StackPanel]::new();$frame.Child=$stack
-  $header=[Windows.Controls.DockPanel]::new()
-  $badge=if ($m.mine) {New-BadgePill $m.owner $Pal.BadgeGoldBg $Pal.BadgeGoldBorder $Pal.BadgeGoldFg}
-    else {New-BadgePill $m.owner $Pal.RowBg $Pal.RowBorder $Pal.SubFg}
-  $badge.Margin=[Windows.Thickness]::new(0,0,6,0)
-  [void]$header.Children.Add($badge)
-  $opened=if($m.row.start){$m.row.start.ToLocalTime().ToString('dd MMM HH:mm')}else{'—'}
-  $time=New-NightText $opened $Pal.SubFg 11; $time.ToolTip=Format-HudWorkStart $m.row.start
-  [Windows.Controls.DockPanel]::SetDock($time,'Right');[void]$header.Children.Add($time)
-  [void]$header.Children.Add((New-NightText $m.identity $Pal.SubFg 11 $true))
-  $toggle=[Windows.Controls.Button]::new();$toggle.Content=$header;$toggle.HorizontalContentAlignment='Stretch'
-  $toggle.Background=[Windows.Media.Brushes]::Transparent;$toggle.BorderThickness=[Windows.Thickness]::new(0)
-  $key=$m.key;$toggle.Add_Click({Set-NightSelected $key}.GetNewClosure());$toggle.ToolTip=$m.title
-  [Windows.Automation.AutomationProperties]::SetAutomationId($toggle,('NightExpand-'+$key))
-  [Windows.Automation.AutomationProperties]::SetName($toggle,($m.identity+' '+$m.title))
-  [void]$stack.Children.Add($toggle)
-  if (!$Condensed -or $selected) {
-    $title=New-NightText $m.title $Pal.TitleFg 14 $true;$title.FontWeight='SemiBold';[void]$stack.Children.Add($title)
-    [void]$stack.Children.Add((New-NightText $m.event $Pal.TitleFg 12 $true))
-    [void]$stack.Children.Add((New-NightText $m.parallel $Pal.SubFg 11 $true))
-  }
+  $key=$m.key
+  $frame.BorderThickness=[Windows.Thickness]::new(1);$frame.BorderBrush=ConvertFrom-BrushHex $Pal.RowBorder
+  $frame.Padding=[Windows.Thickness]::new(12,9,12,9)
+  $opened=if ($m.row.start) {'  ·  '+$m.row.start.ToLocalTime().ToString('dd MMM HH:mm')}
+  [void]$stack.Children.Add((New-NightText ($m.identity+$opened) $Pal.SubFg 11 $true))
+  [void]$stack.Children.Add((New-RelayChain $m $Pal))
+  $title=New-NightText $m.title $Pal.TitleFg 16;$title.FontWeight='SemiBold'
+  $title.MaxHeight=46;$title.TextTrimming='CharacterEllipsis';$title.ToolTip=$m.title;[void]$stack.Children.Add($title)
+  $signal,$color=Get-RelaySignal $m $Pal
+  $eventLine=New-NightText ($signal+' '+$m.event) $color 12
+  $eventLine.MaxHeight=36;$eventLine.TextTrimming='CharacterEllipsis';$eventLine.ToolTip=$m.event
+  [void]$stack.Children.Add($eventLine)
+  [void]$stack.Children.Add((New-NightText $m.parallel $Pal.SubFg 11 $true))
+  $separator=[Windows.Controls.Border]::new();$separator.Height=1;$separator.Background=ConvertFrom-BrushHex $Pal.RowBorder
+  $separator.Margin=[Windows.Thickness]::new(0,8,0,6);[void]$stack.Children.Add($separator)
   $guide=New-NightText '' $Pal.TitleFg 12
   $label=[Windows.Documents.Run]::new($m.recommendationSource+' · ');$label.FontWeight='SemiBold'
   [void]$guide.Inlines.Add($label);[void]$guide.Inlines.Add([Windows.Documents.Run]::new([string]$m.recommendation))
@@ -505,7 +501,9 @@ function Add-NightCard($Panel,$m,$Pal,[bool]$Condensed=$false) {
   [void]$stack.Children.Add($guide)
   if (!$Condensed -or $selected) {
     if ($m.previousCandidateNote) {[void]$stack.Children.Add((New-NightText $m.previousCandidateNote $Pal.SubFg 11))}
-    $bar=[Windows.Controls.WrapPanel]::new()
+    $destination=Get-RelayTarget $m
+    [void]$stack.Children.Add((New-NightText ((Get-WorkText 'Muhatap' 'Goes to')+'  ·  '+$destination) $Pal.SubFg 12))
+    $bar=[Windows.Controls.StackPanel]::new()
     $ctx=$m.row.context
     $pickerState=if ($ctx.key -and $script:VerificationPreviews) {$script:VerificationPreviews[$ctx.key]}
     if ($pickerState) {
@@ -518,15 +516,19 @@ function Add-NightCard($Panel,$m,$Pal,[bool]$Condensed=$false) {
     if ($pickerState) {Add-VerificationPicker $stack $ctx $pickerState $Pal} else {
     $cta=New-WorkButton $m.action.label {Invoke-NightPrimary $m $Pal}.GetNewClosure() $Pal
     [Windows.Automation.AutomationProperties]::SetAutomationId($cta,('NightPrimary-'+$key))
-    $cta.MinHeight=30;$cta.FontSize=12;$cta.Padding=[Windows.Thickness]::new(9,3,9,3)
+    $cta.MinHeight=38;$cta.FontSize=12;$cta.Padding=[Windows.Thickness]::new(9,3,9,3)
     if ($m.action.code -eq 'watch') {$cta.IsEnabled=$false}
+    $cta.HorizontalAlignment='Stretch';$cta.Margin=[Windows.Thickness]::new(0,4,0,0)
+    $caption=New-NightText $m.action.label $(if ($m.mine){$Pal.PrimaryBtnFg}else{$Pal.ActionBtnFg}) 13
+    $caption.TextAlignment='Center';$caption.FontWeight='SemiBold';$cta.Content=$caption
+    [Windows.Automation.AutomationProperties]::SetName($cta,[string]$m.action.label)
     if ($m.mine) {Set-StyledButton $cta $Pal.PrimaryBtnBg $Pal.PrimaryBtnBorder $Pal.PrimaryBtnFg}
     [void]$bar.Children.Add($cta)
-    $effect=New-NightText $m.action.effect $Pal.SubFg 11;$effect.VerticalAlignment='Center';$effect.Margin=[Windows.Thickness]::new(1,0,7,0);[void]$bar.Children.Add($effect)
+    $effect=New-NightText ((Get-WorkText 'Etki' 'Effect')+'  ·  '+$m.action.effect) $Pal.SubFg 12;$effect.VerticalAlignment='Center';$effect.Margin=[Windows.Thickness]::new(1,4,7,0);[void]$bar.Children.Add($effect)
     }
     $more=New-WorkButton (Get-WorkText 'İşlemler ▾' 'Actions ▾') {param($sender,$e) Show-NightMenu $sender $m $Pal}.GetNewClosure() $Pal
     [Windows.Automation.AutomationProperties]::SetAutomationId($more,('NightMenu-'+$key))
-    [void]$bar.Children.Add($more);[void]$stack.Children.Add($bar)
+    $more.HorizontalAlignment='Right';[void]$bar.Children.Add($more);[void]$stack.Children.Add($bar)
   }
   [void]$Panel.Children.Add($frame)
 }
@@ -545,38 +547,14 @@ function Add-NightRows($Rows,$Pal) {
     }
   }
   Set-GuidancePrRefreshQueue $models
-  $mine=@($models|Where-Object mine).Count
-  $tabs=[Windows.Controls.WrapPanel]::new();$tabs.Margin=[Windows.Thickness]::new(0,2,0,7)
-  foreach ($pair in @(@('mine',(Get-WorkText 'Sende' 'Yours'),$mine),@('waiting',(Get-WorkText 'Bekleyen' 'Waiting'),($models.Count-$mine)),@('all',(Get-WorkText 'Tümü' 'All'),$models.Count))) {
-    $filter=$pair[0]
-    $b=New-WorkButton ("$($pair[1]) $($pair[2])") {Set-NightFilter $filter}.GetNewClosure() $Pal
-    [Windows.Automation.AutomationProperties]::SetAutomationId($b,('NightFilter-'+$filter))
-    $b.FontSize=12
-    if($script:NightFilter -eq $filter){Set-StyledButton $b $Pal.RowBg $Pal.PrimaryBtnBorder $Pal.TitleFg}
-    [void]$tabs.Children.Add($b)
-  }
-  [void]$CardsStack.Children.Add($tabs)
-  $visible=@($models|Where-Object {$script:NightFilter -eq 'all' -or ($script:NightFilter -eq 'mine') -eq $_.mine})
-  $script:NightVisibleKeys=@($visible|ForEach-Object key)
-  $selected=$visible|Where-Object key -eq $script:NightSelected|Select-Object -First 1
-  $list=$CardsStack
-  $wide=$selected -and $Window.ActualWidth -ge 900
-  if ($wide) {
-    $grid=[Windows.Controls.Grid]::new()
-    foreach($weight in 2,3){$col=[Windows.Controls.ColumnDefinition]::new();$col.Width=[Windows.GridLength]::new($weight,'Star');[void]$grid.ColumnDefinitions.Add($col)}
-    $list=[Windows.Controls.StackPanel]::new();$list.Margin=[Windows.Thickness]::new(0,0,8,0);[void]$grid.Children.Add($list)
-    $detail=New-NightDetail $selected $Pal;[Windows.Controls.Grid]::SetColumn($detail,1);[void]$grid.Children.Add($detail)
-    [void]$CardsStack.Children.Add($grid)
-  }
-  foreach($m in $visible) {
-    Add-NightCard $list $m $Pal ($null -ne $selected -and !$wide)
-    if ($selected -and $selected.key -eq $m.key -and !$wide) {[void]$list.Children.Add((New-NightDetail $m $Pal))}
+  Add-RelayBoard $models $Pal
+  foreach ($m in $models) {
     if ($m.row.work) {
       $follow=@($m.row.work.followups|Where-Object {$_})|Select-Object -Last 1
       Set-RoboRecordWatch $script:RoboWorkWatch $m.row.context 'robo-work' ($m.row.work.phase -in @('pending','uncertain') -or ($follow -and !(Test-RoboFollowupReady $follow)) -or $null -ne $script:RoboWorkJobs[$m.row.context.key])
     }
   }
-  if(!$visible.Count){[void]$list.Children.Add((New-NightText (Get-WorkText 'Bu görünümde iş yok.' 'No work in this view.') $Pal.SubFg))}
+
 }
 
 function Set-NightFilter($Name) {$script:NightFilter=$Name;$script:NightSelected=$null;Update-HudView}

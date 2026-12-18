@@ -1,3 +1,4 @@
+import { ui } from "../language.ts";
 import type { JSX } from "preact";
 import type {
   AutomationOpenedPrEntry,
@@ -85,19 +86,19 @@ export function AutomationPanel({
   const operations = automation?.operations ?? [];
 
   return (
-    <section className="ds-panel ds-auto-panel" aria-label="Otomasyon Pilotu ve işlem özeti kartı">
+    <section className="ds-panel ds-auto-panel" aria-label={ui("Otomasyon Pilotu ve işlem özeti kartı")}>
       <div className="ds-panel-head">
         <div className="ds-disc-meta">
-          <span>OTOMASYON PİLOTU · HER {automation?.intervalSec ?? 60} SN</span>
+          <span>{ui("OTOMASYON PİLOTU · HER")} {automation?.intervalSec ?? 60} {ui("SN")}</span>
           <span
             className="ds-stamp"
             data-tone={tickInProgress ? "sig" : enabled ? "ok" : "run"}
           >
-            {tickInProgress ? "TARANIYOR…" : enabled ? "● AÇIK" : "○ KAPALI"}
+            {tickInProgress ? "TARANIYOR…" : enabled ? ui("● AÇIK") : "○ KAPALI"}
           </span>
         </div>
         <span className="ds-panel-sub">
-          {startedClock ? `Başlangıç ${startedClock}` : "Başlatıldığında tam onaylı çalışır"}
+          {startedClock ? `Başlangıç ${startedClock}` : ui("Başlatıldığında tam onaylı çalışır")}
           {lastClock ? ` · Son ${lastClock}` : ""}
           {enabled && nextClock ? ` · Sonraki ${nextClock}` : ""}
         </span>
@@ -109,18 +110,18 @@ export function AutomationPanel({
           data-tone={enabled ? (stats.openedPrCount > 0 ? "ok" : "sig") : "run"}
         >
           <span className="ds-verdict-stamp">
-            {enabled ? (stats.openedPrCount > 0 ? `${stats.openedPrCount} PR AÇILDI` : "AKTİF") : "HAZIR"}
+            {enabled ? (stats.openedPrCount > 0 ? `${stats.openedPrCount} PR AÇILDI` : ui("AKTİF")) : ui("HAZIR")}
           </span>
           <span className="ds-verdict-text">
             {automation?.currentPhaseSummary ??
-              "Otomasyon kapalı. Başlattığınızda her 60 sn temiz adayları tarar, sahiplenir ve sorun yoksa PR açar."}
+              ui("Otomasyon kapalı. Başlattığınızda her 60 sn temiz adayları tarar, sahiplenir ve sorun yoksa PR açar.")}
           </span>
         </div>
 
         <div className="ds-auto-controls">
           <div className="ds-auto-field">
             <label htmlFor="auto-worker-select" className="ds-label">
-              Varsayılan clawhandoff işçisi (OpenClaw #1):
+              {ui("Varsayılan clawhandoff işçisi (OpenClaw #1):")}
             </label>
             <select
               id="auto-worker-select"
@@ -151,7 +152,7 @@ export function AutomationPanel({
                   disabled={busy || tickInProgress}
                   onClick={onRunTickNow}
                 >
-                  {tickInProgress ? "Taranıyor…" : "Şimdi tara"}
+                  {tickInProgress ? ui("Taranıyor…") : ui("Şimdi tara")}
                 </button>
                 <button
                   type="button"
@@ -159,7 +160,7 @@ export function AutomationPanel({
                   disabled={busy}
                   onClick={() => onToggleAutomation(false, selectedAgentId)}
                 >
-                  Otomasyonu durdur
+                  {ui("Otomasyonu durdur")}
                 </button>
               </>
             ) : (
@@ -169,34 +170,31 @@ export function AutomationPanel({
                 disabled={busy}
                 onClick={() => onToggleAutomation(true, selectedAgentId)}
               >
-                Otomasyonu başlat (Her 60 sn)
+                {ui("Otomasyonu başlat (Her 60 sn)")}
               </button>
             )}
           </div>
         </div>
 
         <p className="ds-label ds-auto-note">
-          Otomasyon açıkken her dakika temiz adayları tarar (aktif PR katılımcılarının kendi
-          issue&apos;ları için kısa self-fix penceresi bırakır); temiz aday bulduğunda ek onay
-          sormadan GitHub sahiplik bildirimi gönderir, seçili OpenClaw işçisiyle izole worktree
-          üzerinde düzeltmeyi hazırlar ve doğrulama kapıları temizse PR açar.
+          {ui("Otomasyon açıkken her dakika temiz adayları tarar (aktif PR katılımcılarının kendi issue&apos;ları için kısa self-fix penceresi bırakır); temiz aday bulduğunda ek onay sormadan GitHub sahiplik bildirimi gönderir, seçili OpenClaw işçisiyle izole worktree üzerinde düzeltmeyi hazırlar ve doğrulama kapıları temizse PR açar.")}
         </p>
 
-        <div className="ds-auto-stats" aria-label="Otomasyon oturum sayaçları">
+        <div className="ds-auto-stats" aria-label={ui("Otomasyon oturum sayaçları")}>
           <div className="ds-auto-stat">
-            <span className="ds-label">Tarama</span>
+            <span className="ds-label">{ui("Tarama")}</span>
             <strong className="mono">{stats.sweepsCount}</strong>
           </div>
           <div className="ds-auto-stat">
-            <span className="ds-label">Sahiplenilen</span>
+            <span className="ds-label">{ui("Sahiplenilen")}</span>
             <strong className="mono">{stats.claimedCount}</strong>
           </div>
           <div className="ds-auto-stat">
-            <span className="ds-label">Açılan PR</span>
+            <span className="ds-label">{ui("Açılan PR")}</span>
             <strong className="mono">{stats.openedPrCount}</strong>
           </div>
           <div className="ds-auto-stat">
-            <span className="ds-label">Atlanan / Durdurulan</span>
+            <span className="ds-label">{ui("Atlanan / Durdurulan")}</span>
             <strong className="mono">{stats.skippedOrStoppedCount}</strong>
           </div>
         </div>
@@ -206,8 +204,8 @@ export function AutomationPanel({
       {openedPrs.length > 0 ? (
         <div className="ds-auto-section">
           <div className="ds-panel-head">
-            <span>OTOMASYON TARAFINDAN AÇILAN PR&apos;LAR ({openedPrs.length})</span>
-            <span className="ds-panel-sub">Doğrudan incelemeye hazır</span>
+            <span>{ui("OTOMASYON TARAFINDAN AÇILAN PR&apos;LAR (")}{openedPrs.length})</span>
+            <span className="ds-panel-sub">{ui("Doğrudan incelemeye hazır")}</span>
           </div>
           <div className="ds-rows">
             {openedPrs.map((pr: AutomationOpenedPrEntry) => (
@@ -215,7 +213,7 @@ export function AutomationPanel({
                 <div className="ds-row-top">
                   <div className="ds-disc-meta">
                     <span className="ds-stamp" data-tone="ok">
-                      PR AÇILDI
+                      {ui("PR AÇILDI")}
                     </span>
                     <a
                       href={pr.prUrl}
@@ -236,7 +234,7 @@ export function AutomationPanel({
                       className="ds-btn ds-btn-strong"
                       onClick={() => onOpenCaseByNumber(pr.prNumber)}
                     >
-                      Kartı aç →
+                      {ui("Kartı aç →")}
                     </button>
                   </div>
                 </div>
@@ -253,14 +251,13 @@ export function AutomationPanel({
       {/* Per-Operation Summary Ledger Since Automation Started */}
       <div className="ds-auto-section">
         <div className="ds-panel-head">
-          <span>BAŞLATILDIĞINDAN BERİ İŞLEM BAŞINA ÖZET ({operations.length})</span>
-          <span className="ds-panel-sub">Kronolojik otomasyon kaydı</span>
+          <span>{ui("BAŞLATILDIĞINDAN BERİ İŞLEM BAŞINA ÖZET (")}{operations.length})</span>
+          <span className="ds-panel-sub">{ui("Kronolojik otomasyon kaydı")}</span>
         </div>
         {operations.length === 0 ? (
           <div className="ds-panel-body">
             <span className="ds-label">
-              Henüz bu oturumda başlatılmış bir otomasyon işlemi yok. &ldquo;Otomasyonu başlat&rdquo;
-              ile 60 saniyelik tarama döngüsünü devreye alabilirsiniz.
+              {ui("Henüz bu oturumda başlatılmış bir otomasyon işlemi yok. &ldquo;Otomasyonu başlat&rdquo; ile 60 saniyelik tarama döngüsünü devreye alabilirsiniz.")}
             </span>
           </div>
         ) : (
@@ -306,7 +303,7 @@ export function AutomationPanel({
                         className="ds-btn"
                         onClick={() => onOpenCaseByNumber(op.issueNumber ?? targetNum)}
                       >
-                        Kartı aç →
+                        {ui("Kartı aç →")}
                       </button>
                     ) : null}
                   </div>
@@ -346,16 +343,16 @@ export function CaseAutomationOperationsCard({
   if (matchingOps.length === 0) return null;
 
   return (
-    <section className="ds-panel" aria-label="Bu kart için otomasyon işlem özeti">
+    <section className="ds-panel" aria-label={ui("Bu kart için otomasyon işlem özeti")}>
       <div className="ds-panel-head">
         <div className="ds-disc-meta">
-          <span>OTOMASYON İŞLEM ÖZETİ ({matchingOps.length})</span>
+          <span>{ui("OTOMASYON İŞLEM ÖZETİ (")}{matchingOps.length})</span>
           <span className="ds-stamp" data-tone={automation.enabled ? "ok" : "run"}>
-            {automation.enabled ? "PİLOT AÇIK" : "PİLOT KAPALI"}
+            {automation.enabled ? ui("PİLOT AÇIK") : ui("PİLOT KAPALI")}
           </span>
         </div>
         <button type="button" className="ds-plumbing-btn" onClick={onOpenAutomationPilot}>
-          Tüm otomasyon kaydı ({automation.operations.length}) →
+          {ui("Tüm otomasyon kaydı (")}{automation.operations.length}) →
         </button>
       </div>
       <div className="ds-rows">

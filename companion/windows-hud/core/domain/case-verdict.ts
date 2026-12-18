@@ -82,6 +82,11 @@ export function computeCaseVerdict(
   }
 
   const failedLocalChecks = git.checks.filter((c) => c.exitCode !== null && c.exitCode !== 0);
+  if (pr.gateOnly && pr.ciState !== "action_required" && !failedLocalChecks.length &&
+      !pr.pendingReviewFeedback && !pr.needsExternalProof && !pubs.length) {
+    return { stamp: "CI KAPISI", tone: "warn",
+      sentence: "ci-gate başarısız. Tekil bir test hatası bildirilmedi. GitHub kontrollerini incele." };
+  }
   const failedCiNames = pr.ciState !== "action_required" ? pr.failingCheckNames : [];
   const totalFailures = failedLocalChecks.length + failedCiNames.length;
   if (totalFailures > 0 || pr.ciState === "failing") {
@@ -132,7 +137,7 @@ export function computeCaseVerdict(
   }
 
   // 6. Agent asking operator for a guided decision (e.g., duplicate PR #216568)
-  if (responseStage.mode === "guided_decision") {
+  if (responseStage.mode === "guided_decision" && responseStage.options?.length) {
     const optCount = responseStage.options?.length ?? 0;
     const dup = work.bridgeFacts.duplicateThirdPartyPrNumber;
     return {
@@ -157,7 +162,7 @@ export function computeCaseVerdict(
   if (
     work.bridgeFacts.phase === "running" ||
     work.bridgeFacts.phase === "starting" ||
-    urgency === "waiting"
+    (urgency === "waiting" && !pr.binding)
   ) {
     if (work.bridgeFacts.phase === "starting") {
       return {
@@ -200,7 +205,7 @@ export function computeCaseVerdict(
     };
   }
 
-  if (pr.mergeState === "CLEAN" && (pr.ciState === "passing" || pr.failingCheckNames.length === 0)) {
+  if (pr.mergeState === "CLEAN" && pr.ciState === "passing" && !pr.needsExternalProof && pr.reviewDecision !== "REVIEW_REQUIRED") {
     return {
       stamp: "TEMİZ",
       tone: "ok",
@@ -210,14 +215,23 @@ export function computeCaseVerdict(
     };
   }
 
-  if (pr.mergeState === "BLOCKED") {
+  if (pr.needsExternalProof) {
+    return { stamp: "KANIT GEREKLİ", tone: "warn", sentence: "PR için ek kanıt isteniyor." };
+  }
+  if (pr.binding && pr.ciState === "unknown" && pr.mergeState !== "BEHIND") {
+    return { stamp: "CI BELİRSİZ", tone: "run", sentence: "Bu commit için doğrulanmış CI sonucu yok." };
+  }
+  if (pr.ciState === "passing" && pr.reviewDecision === "REVIEW_REQUIRED") {
     return {
       stamp: "İNCELEME BEKLİYOR",
       tone: "warn",
-      sentence: "Kod kontrolleri tamam; birleşme için maintainer onayı bekliyor (BLOCKED).",
+      sentence: "CI geçti. GitHub inceleme onayı bekliyor.",
     };
   }
 
+  if (pr.mergeState === "BLOCKED") {
+    return { stamp: "BİRLEŞME ENGELLİ", tone: "warn", sentence: "GitHub birleşmeyi engelliyor. PR koşullarını kontrol et." };
+  }
   if (pr.mergeState === "BEHIND") {
     return {
       stamp: "GERİDE",

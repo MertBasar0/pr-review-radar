@@ -1,61 +1,16 @@
+using System.Runtime.InteropServices;
 using System;
 using System.Diagnostics;
 using System.IO;
-using System.Runtime.InteropServices;
 
 internal static class Program
 {
     [DllImport("user32.dll")]
     private static extern bool AllowSetForegroundWindow(int dwProcessId);
 
-    [DllImport("user32.dll")]
-    private static extern bool SetForegroundWindow(IntPtr hWnd);
-
-    [DllImport("user32.dll")]
-    private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
-
-    private const int SW_RESTORE = 9;
-
     [STAThread]
     private static int Main(string[] args)
     {
-        // If an OdakSahnesiHost window is already visible, bring it to foreground unless --restart is passed
-        bool forceRestart = false;
-        foreach (string a in args)
-        {
-            if (string.Equals(a, "--restart", StringComparison.OrdinalIgnoreCase))
-            {
-                forceRestart = true;
-            }
-        }
-
-        Process[] existing = Process.GetProcessesByName("OdakSahnesiHost");
-        if (!forceRestart && existing.Length > 0)
-        {
-            foreach (Process p in existing)
-            {
-                if (p.MainWindowHandle != IntPtr.Zero)
-                {
-                    AllowSetForegroundWindow(p.Id);
-                    ShowWindow(p.MainWindowHandle, SW_RESTORE);
-                    SetForegroundWindow(p.MainWindowHandle);
-                    return 0;
-                }
-            }
-            // Running hidden in tray: terminate previous instance cleanly so the window opens fresh and visible
-            foreach (Process p in existing)
-            {
-                try { p.Kill(); p.WaitForExit(2000); } catch { }
-            }
-        }
-        else if (forceRestart)
-        {
-            foreach (Process p in existing)
-            {
-                try { p.Kill(); p.WaitForExit(2000); } catch { }
-            }
-        }
-
         string exePath = Environment.ProcessPath ?? AppContext.BaseDirectory;
         string baseDir = File.Exists(exePath)
             ? (Path.GetDirectoryName(exePath) ?? AppContext.BaseDirectory)

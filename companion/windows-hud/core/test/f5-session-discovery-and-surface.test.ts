@@ -1018,7 +1018,8 @@ test("F5.7 race guard catches 'I'd like to work on this', parses exit-1 launcher
   }
 });
 
-test("F5.8 AutomationPilot defaults to OpenClaw #1, defers self-fix PR authors, claims & opens PRs end-to-end, stops on race, and logs per-operation summaries", async () => {
+for (const interrupted of [false, true]) {
+test((interrupted ? "F6.1 Lost PR response, reconcile by branch + SHA. " : "") + "F5.8 AutomationPilot defaults to OpenClaw #1, defers self-fix PR authors, claims & opens PRs end-to-end, stops on race, and logs per-operation summaries", async () => {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "odak-f5-autopilot-"));
   try {
     await fs.mkdir(path.join(tmp, "scripts"), { recursive: true });
@@ -1194,7 +1195,12 @@ test("F5.8 AutomationPilot defaults to OpenClaw #1, defers self-fix PR authors, 
           if (args[0] === "api" && args[1] === "user") {
             return { stdout: "MertBasar0\n", stderr: "" };
           }
+          if (interrupted && args[0] === "pr" && args[1] === "list" && args.includes("--head") && args.includes("--author")) {
+            return {stdout: JSON.stringify([{url:"https://github.com/openclaw/openclaw/pull/227099",
+              headRefOid:"abcdef1234567890abcdef1234567890abcdef12"}]), stderr:""};
+          }
           if (args[0] === "pr" && args[1] === "create") {
+            if (interrupted) throw new Error("timeout after create");
             return {
               stdout: "https://github.com/openclaw/openclaw/pull/227099\n",
               stderr: "",
@@ -1359,6 +1365,8 @@ test("F5.8 AutomationPilot defaults to OpenClaw #1, defers self-fix PR authors, 
   }
 });
 
+}
+
 test("F5.9 Session Resume Bridge binds existing Codex/Claude sessionId and routes free-chat turns directly into that session", async () => {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "odak-f5-resume-"));
   try {
@@ -1366,6 +1374,10 @@ test("F5.9 Session Resume Bridge binds existing Codex/Claude sessionId and route
     await fs.mkdir(path.join(tmp, "state", "handoffs"), { recursive: true });
     const extWt = path.join(tmp, "oc-218094");
     await fs.mkdir(extWt, { recursive: true });
+    const {execFileSync} = await import("node:child_process");
+    execFileSync("git", ["-C", extWt, "init", "-b", "fix/218094-codex-no-match-search"]);
+    execFileSync("git", ["-C", extWt, "-c", "user.name=Test", "-c", "user.email=test@example.org",
+      "commit", "--allow-empty", "-m", "Fixture"]);
     await fs.writeFile(
       path.join(tmp, "scripts", "resume-cli-session-worker.mjs"),
       "// resume worker stub\n",

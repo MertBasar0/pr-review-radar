@@ -301,8 +301,8 @@ export function buildActionCatalog(): ReadonlyMap<ActionId, WorkAction> {
         w.gitFacts.checks.length === 0,
       describePrimary: (w) => ({
         verb: "Bağımsız doğrulamayı çalıştır",
-        detail: `Vitest + Oxlint · ${(w.gitFacts.candidateSha ?? "").slice(0, 8)}`,
-        rationale: "Aday commit üzerinde henüz doğrulanmış test/lint kanıtı yok; izole doğrulamayı başlat.",
+        detail: `Git çalışma dizini · ${(w.gitFacts.candidateSha ?? "").slice(0, 8)}`,
+        rationale: "Yerel dalı, commit’i ve kaydedilmemiş değişiklikleri kontrol et. Test ve lint sonuçları ayrıca izlenir.",
       }),
     }),
     new WorkAction({
@@ -476,13 +476,6 @@ export function buildActionCatalog(): ReadonlyMap<ActionId, WorkAction> {
         !w.archived && (!w.ownership.isUnassigned() || w.identity.caseRole === "reviewed_pr"),
       describePrimary: (w, proposal) => {
         const drafted = proposal?.publications?.filter((p) => p.selected).length ?? proposal?.publications?.length ?? 0;
-        if (drafted === 0 && w.prFacts.binding) {
-          return {
-            verb: "PR dalı güncel · Takip notu gönder",
-            detail: `PR #${w.prFacts.binding.number} HEAD hizalı · İsteğe bağlı yorum / @clawsweeper`,
-            rationale: "Yerel çalışma dizini ile PR dalı hizalı; ek push gerekmiyor. Onaylı yorum gönderebilir veya alttan serbest mesaj yazabilirsiniz.",
-          };
-        }
         const count = drafted || 1;
         return {
           verb: "Taslakları onayla & yayınla",

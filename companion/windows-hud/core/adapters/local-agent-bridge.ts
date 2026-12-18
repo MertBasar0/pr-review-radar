@@ -1,3 +1,4 @@
+import { verifyCheckout } from "./local-worktree-discovery.ts";
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -235,6 +236,54 @@ export class LocalAgentBridge {
     };
   }
 
+  private async preparePrCheckout(work: WorkCase, requestedDir?: string | null): Promise<void> {
+    const pr = work.prFacts.binding;
+    if (!pr || work.identity.caseRole === "reviewed_pr") return;
+    const git = work.gitFacts;
+    if (git.worktreePath || requestedDir) {
+      const selectedDir = git.worktreePath ?? requestedDir!;
+      if (requestedDir && path.resolve(toNativeWinPath(requestedDir)).toLowerCase() !== path.resolve(toNativeWinPath(selectedDir)).toLowerCase()) {
+        throw new Error("Seçilen oturum farklı bir çalışma dizinine bağlı.");
+      }
+      if (!git.worktreePath) {
+        git.externalWorktree = true;
+        git.branch = pr.branch;
+        git.candidateSha = work.prFacts.headSha;
+      }
+      if (git.externalWorktree && git.branch && pr.branch && git.branch !== pr.branch) {
+        throw new Error("Yerel dal PR dalıyla eşleşmiyor. Radar’ı yenile.");
+      }
+      await verifyCheckout(work, this.run, selectedDir);
+      git.worktreePath = selectedDir;
+      return;
+    }
+    const config = await this.readStateJson<{handoff?: {localRepoPath?: string}; watch?: {localRepoPath?: string}}>(
+      path.join("state", "config.json"),
+    );
+    const root = config?.handoff?.localRepoPath ?? config?.watch?.localRepoPath;
+    const sha = work.prFacts.headSha;
+    if (!root || !sha || !/^[a-f0-9]{40}$/i.test(sha) || !pr.branch) {
+      throw new Error("PR dalı ve commit doğrulanamadı. Radar’ı yenile.");
+    }
+    const repo = work.identity.repo;
+    const localBranch = `radar/${repo}/pr-${pr.number}`;
+    const dir = path.join(this.stateSourceRoot, "state", "worktrees", repo.replace("/", "__"), `pr-${pr.number}`);
+    if (!existsSync(dir)) {
+      const ref = `refs/radar/${repo}/pr-${pr.number}`;
+      await this.run("git", ["-C", root, "fetch", "--no-tags", "--no-write-fetch-head",
+        `https://github.com/${repo}.git`, `+refs/pull/${pr.number}/head:${ref}`], {timeoutMs: 60000});
+      const fetched = (await this.run("git", ["-C", root, "rev-parse", ref])).stdout.trim();
+      if (fetched !== sha) throw new Error("GitHub PR commit’i değişti. Radar’ı yenile.");
+      await fs.mkdir(path.dirname(dir), {recursive: true});
+      await this.run("git", ["-C", root, "worktree", "add", "-b", localBranch, dir, sha], {timeoutMs: 90000});
+    }
+    git.externalWorktree = false;
+    git.branch = localBranch;
+    git.candidateSha = sha;
+    await verifyCheckout(work, this.run, dir);
+    git.worktreePath = dir;
+  }
+
   async bindPriorSession(
     work: WorkCase,
     spec: ResumeSessionSpec,
@@ -246,6 +295,7 @@ export class LocalAgentBridge {
       });
     }
     const now = new Date().toISOString();
+    await this.preparePrCheckout(work, spec.cwd);
     const nextTurn = Math.max(1, work.ownership.activeOwner.turnNumber ?? 1);
     const owner = this.buildResumedOwner(work, spec, nextTurn);
     const effectiveCwd = work.gitFacts.worktreePath ?? spec.cwd ?? null;
@@ -276,6 +326,7 @@ export class LocalAgentBridge {
           targetId: owner.targetId,
           targetLabel: owner.label,
           worktreePath: effectiveCwd,
+          localBranch: work.gitFacts.branch,
           turnNumber: nextTurn,
           resumeEngine: normalizedSpec,
           updatedAt: now,
@@ -427,6 +478,13 @@ export class LocalAgentBridge {
 
   async execute(work: WorkCase, intent: IntentMessage): Promise<ActionReceipt> {
     const now = new Date().toISOString();
+    if (intent.targetAgentId !== "antigravity-ide" || work.gitFacts.worktreePath) {
+      if (work.prFacts.binding && (intent.targetAgentId || intent.resumeSession || work.gitFacts.worktreePath)) {
+        await this.preparePrCheckout(work, intent.resumeSession?.cwd);
+      } else if (work.gitFacts.worktreePath && work.gitFacts.branch) {
+        await verifyCheckout(work, this.run);
+      }
+    }
     const promptText = composeContextualAgentPrompt(work, intent);
 
     // 1. Explicit Antigravity IDE handoff (honest clipboard + directory launch, never fake CLI worker!)
@@ -464,6 +522,8 @@ export class LocalAgentBridge {
       phase?: string;
       targetId?: string;
       targetLabel?: string;
+      worktreePath?: string;
+      repo?: string;
       resumeEngine?: ResumeSessionSpec;
     } | null = null;
     try {
@@ -474,6 +534,18 @@ export class LocalAgentBridge {
       existingSession = null;
     }
 
+    if (!intent.targetAgentId && !intent.resumeSession && existingSession?.handoffId &&
+        existingSession.handoffId !== work.ownership.activeOwner.handoffId) {
+      throw Object.assign(new Error("Kayıtlı oturum değişti. Kartı yenile ve oturumu yeniden seç."), {code: "STALE_HANDOFF"});
+    }
+    if (!intent.targetAgentId && !intent.resumeSession && existingSession) {
+      const sessionDir = existingSession.worktreePath ?? existingSession.resumeEngine?.cwd;
+      const sameDir = !sessionDir || (work.gitFacts.worktreePath &&
+        path.resolve(toNativeWinPath(sessionDir)).toLowerCase() === path.resolve(toNativeWinPath(work.gitFacts.worktreePath)).toLowerCase());
+      if (!sameDir || (existingSession.repo && existingSession.repo.toLowerCase() !== work.identity.repo.toLowerCase())) {
+        throw Object.assign(new Error("Oturum deposu veya çalışma dizini değişti."), {code:"STALE_HANDOFF"});
+      }
+    }
     const activeResumeSpec: ResumeSessionSpec | null =
       intent.resumeSession ?? (!intent.targetAgentId ? (existingSession?.resumeEngine ?? null) : null);
 
@@ -929,6 +1001,7 @@ export class LocalAgentBridge {
           targetId,
           targetLabel: chosenAgent.label,
           worktreePath: nativeWt,
+          localBranch: work.gitFacts.branch,
           requestedAt: now,
           startedAt: now,
           updatedAt: now,
@@ -1146,6 +1219,7 @@ export class LocalAgentBridge {
           targetId: owner.targetId,
           targetLabel: owner.label,
           worktreePath: effectiveCwd,
+          localBranch: work.gitFacts.branch,
           turnNumber: nextTurn,
           resumeEngine: normalizedSpec,
           updatedAt: now,

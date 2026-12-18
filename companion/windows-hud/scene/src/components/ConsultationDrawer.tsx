@@ -1,3 +1,4 @@
+import { ui } from "../language.ts";
 import type { JSX } from "preact";
 import { useState } from "preact/hooks";
 import type { WorkCaseView } from "../../../contracts/types.ts";
@@ -20,7 +21,7 @@ export function ConsultationDrawerContent({
   onInjectTurn,
 }: ConsultationDrawerProps): JSX.Element {
   const [question, setQuestion] = useState("");
-  const peerLabel = caseView.activeOwner.kind === "robo" ? "Yerel Ajan" : "Akran Ajan";
+  const peerLabel = caseView.activeOwner.kind === "robo" ? ui("Yerel Ajan") : ui("Akran Ajan");
   const attachedSet = new Set(
     caseView.contextAttachments
       .filter((a) => a.consultId && a.consultTurnNumber)
@@ -38,26 +39,25 @@ export function ConsultationDrawerContent({
   return (
     <div className="ds-consult-inner">
       <div className="ds-consult-head">
-        <strong>{peerLabel} · Yan Danışma</strong>
+        <strong>{peerLabel} {ui("· Yan Danışma")}</strong>
         <button
           type="button"
           className="ds-btn"
-          aria-label="Yan danışma çekmecesini kapat"
+          aria-label={ui("Yan danışma çekmecesini kapat")}
           onClick={onClose}
         >
-          Kapat
+          {ui("Kapat")}
         </button>
       </div>
 
       <div className="ds-consult-note">
-        İzole oturum: aktif sahip <strong>{caseView.activeOwner.shortLabel}</strong> olarak kalır;
-        buradaki notlar yalnız sen eklersen bağlama geçer.
+        {ui("İzole oturum: aktif sahip")} <strong>{caseView.activeOwner.shortLabel}</strong> {ui("olarak kalır; buradaki notlar yalnız sen eklersen bağlama geçer.")}
       </div>
 
       <div className="ds-consult-turns">
         {caseView.consultations.length === 0 ||
         caseView.consultations.every((c) => c.turns.length === 0) ? (
-          <p className="ds-label">Henüz yan danışma sorusu yok. Aşağıdan izole bir soru gönder.</p>
+          <p className="ds-label">{ui("Henüz yan danışma sorusu yok. Aşağıdan izole bir soru gönder.")}</p>
         ) : (
           caseView.consultations.map((thread) =>
             thread.turns.map((turn) => {
@@ -66,7 +66,7 @@ export function ConsultationDrawerContent({
               return (
                 <article key={key} className="ds-consult-turn">
                   <div className="ds-consult-q mono">
-                    {thread.peerLabel} · Tur #{turn.turnNumber}
+                    {thread.peerLabel} {ui("· Tur #")}{turn.turnNumber}
                     {turn.question ? ` — "${turn.question}"` : ""}
                   </div>
                   <div
@@ -75,10 +75,10 @@ export function ConsultationDrawerContent({
                   />
                   <div>
                     {caseView.activeOwner.kind === "unassigned" ? (
-                      <span className="ds-label">Bağlam eklemek için önce sahip ata</span>
+                      <span className="ds-label">{ui("Bağlam eklemek için önce sahip ata")}</span>
                     ) : isAttached ? (
                       <span className="ds-stamp" data-tone="ok">
-                        ✓ Aktif sahibin bağlamında
+                        {ui("✓ Aktif sahibin bağlamında")}
                       </span>
                     ) : (
                       <button
@@ -88,7 +88,7 @@ export function ConsultationDrawerContent({
                         onClick={() => onInjectTurn(thread.consultId, turn.turnNumber)}
                       >
                         <Icon name="clip" size={12} />
-                        <span>+ Bu notu {caseView.activeOwner.shortLabel} bağlamına ekle</span>
+                        <span>{ui("+ Bu notu")} {caseView.activeOwner.shortLabel} {ui("bağlamına ekle")}</span>
                       </button>
                     )}
                   </div>
@@ -101,7 +101,7 @@ export function ConsultationDrawerContent({
 
       <form className="ds-consult-form" onSubmit={handleSubmit}>
         <label htmlFor={`consult-q-${caseView.identity.number}`} className="sr-only">
-          {peerLabel} yan danışma sorusu
+          {peerLabel} {ui("yan danışma sorusu")}
         </label>
         <input
           id={`consult-q-${caseView.identity.number}`}
@@ -111,7 +111,7 @@ export function ConsultationDrawerContent({
           onInput={(e) => setQuestion((e.target as HTMLInputElement).value)}
         />
         <button type="submit" className="ds-btn ds-btn-strong" disabled={busy || !question.trim()}>
-          Sor
+          {ui("Sor")}
         </button>
       </form>
     </div>

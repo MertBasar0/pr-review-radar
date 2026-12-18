@@ -125,6 +125,34 @@ function hasCommitCoAuthor(commits: unknown, normalizedViewer: string): boolean 
   return false;
 }
 
+// Only combine check results from one PR head. A skipped check alone is not green CI.
+export function readHeadChecks(pr: PullRequestFacts, rollup: unknown): void {
+  if (!Array.isArray(rollup)) return;
+  const failures = new Set<string>();
+  const approvals = new Set<string>();
+  let pending = false;
+  let passed = false;
+  let incomplete = false;
+  for (const check of rollup) {
+    const name = check?.name || check?.context || "GitHub";
+    const result = String(check?.conclusion || check?.state || check?.status || "").toUpperCase();
+    if (result === "ACTION_REQUIRED") approvals.add(check.workflowName || name);
+    else if (["FAILURE", "TIMED_OUT", "ERROR", "STARTUP_FAILURE"].includes(result)) failures.add(name);
+    else if (["PENDING", "EXPECTED", "IN_PROGRESS", "QUEUED", "REQUESTED", "WAITING"].includes(result)) pending = true;
+    else if (result === "SUCCESS") passed = true;
+    else if (!["SKIPPED", "NEUTRAL"].includes(result)) incomplete = true;
+  }
+  pr.gateOnly = failures.size === 1 && /(^|\/)ci-gate$/i.test([...failures][0]!);
+  if (pr.gateOnly) failures.clear();
+  pr.failingCheckNames = [...failures];
+  pr.actionRequiredWorkflowCount = approvals.size;
+  if (failures.size) pr.ciState = "failing";
+  else if (approvals.size) pr.ciState = "action_required";
+  else if (pr.gateOnly) pr.ciState = "unknown";
+  else if (pending) pr.ciState = "pending";
+  else pr.ciState = passed && !incomplete ? "passing" : "unknown";
+}
+
 export async function readLegacyHudState(hudRoot: string): Promise<WorkCase[]> {
   const stateDir = path.join(hudRoot, "state");
   const handoffsDir = path.join(stateDir, "handoffs");
@@ -197,7 +225,9 @@ export async function readLegacyHudState(hudRoot: string): Promise<WorkCase[]> {
         const title = asStr(pr.title);
         if (title) metaTitleByKey.set(k, title);
         const prevPr = prSweepByKey.get(k);
-        prSweepByKey.set(k, { ...(prevPr ?? {}), ...pr });
+        const changedHead = prevPr?.headRefOid && pr.headRefOid && prevPr.headRefOid !== pr.headRefOid;
+        if (changedHead && parseTimestampMs(pr.updatedAt) < parseTimestampMs(prevPr.updatedAt)) continue;
+        prSweepByKey.set(k, changedHead ? pr : { ...prevPr, ...pr });
 
         const authorLogin = extractAuthorLogin(pr.author) ?? extractAuthorLogin(prevPr?.author);
         const normAuthor = normalizeHandle(authorLogin);
@@ -555,6 +585,7 @@ export async function readLegacyHudState(hudRoot: string): Promise<WorkCase[]> {
     // Build Git & Verification facts
     const gitFacts = defaultGitFacts();
     gitFacts.worktreePath = asStr(localRow?.worktreePath);
+    gitFacts.branch = asStr(localRow?.localBranch);
     const roboCandidateSha =
       latestFollowupCandidateSha ??
       asStr(roboCandidateRaw?.sha) ??
@@ -641,10 +672,10 @@ export async function readLegacyHudState(hudRoot: string): Promise<WorkCase[]> {
         number: boundPrNum,
         url: prUrl,
         branch:
+          asStr(sweepPr?.headRefName) ??
           asStr(prBindingRaw?.branch) ??
           asStr(roboPublicationRaw?.branch) ??
-          asStr(prStatusRaw?.branch) ??
-          asStr(sweepPr?.headRefName),
+          asStr(prStatusRaw?.branch),
         base: asStr(prBindingRaw?.base) ?? asStr(prStatusRaw?.base) ?? "main",
         fork:
           asStr(prBindingRaw?.fork) ??
@@ -657,15 +688,24 @@ export async function readLegacyHudState(hudRoot: string): Promise<WorkCase[]> {
       };
       const st = (asStr(prStatusRaw?.state) ?? asStr(sweepPr?.state))?.toLowerCase();
       prFacts.state = st === "merged" || st === "closed" || st === "open" ? st : "open";
-      prFacts.isDraft = Boolean(prStatusRaw?.draft ?? sweepPr?.isDraft);
+      prFacts.isDraft = Boolean(sweepPr?.isDraft ?? prStatusRaw?.draft);
       prFacts.headSha =
-        asStr(prStatusRaw?.headSha) ?? asStr(consultRow?.sha) ?? asStr(sweepPr?.headRefOid);
+        asStr(sweepPr?.headRefOid) ?? asStr(prStatusRaw?.headSha) ?? asStr(consultRow?.sha);
       prFacts.baseSha = asStr(prStatusRaw?.baseSha);
       prFacts.changedFiles =
         asNum(prStatusRaw?.changedFiles) ??
         (Array.isArray(sweepPr?.files) ? sweepPr!.files.length : null);
 
       if (sweepPr) {
+        readHeadChecks(prFacts, sweepPr.statusCheckRollup);
+        if (sweepPr.headRefOid && asNum(sweepPr.waitingApprovalRuns) && !prFacts.failingCheckNames.length) {
+          prFacts.ciState = "action_required";
+          prFacts.actionRequiredWorkflowCount = Number(sweepPr.waitingApprovalRuns);
+        }
+        prFacts.reviewDecision = asStr(sweepPr.reviewDecision);
+        if (prFacts.reviewDecision === "CHANGES_REQUESTED") {
+          prFacts.pendingReviewFeedback = "GitHub incelemesinde değişiklik istendi.";
+        }
         const mergeRaw = asStr(sweepPr.mergeStateStatus ?? sweepPr.mergeable)?.toUpperCase();
         if (
           mergeRaw === "CLEAN" ||
@@ -703,7 +743,7 @@ export async function readLegacyHudState(hudRoot: string): Promise<WorkCase[]> {
       .join("\n");
 
     if (
-      prFacts.binding &&
+      prFacts.binding && !prSweepByKey.get(canonicalCaseKey(repo, prFacts.binding.number))?.headRefOid &&
       (/action_required/i.test(combinedContextText) || /CI workflow yetkilendirmesi/i.test(combinedContextText))
     ) {
       prFacts.ciState = "action_required";
@@ -860,7 +900,7 @@ export async function readLegacyHudState(hudRoot: string): Promise<WorkCase[]> {
         handoffId: null,
         requestId: null,
         turnId: null,
-        turnNumber: 1,
+        turnNumber: 0,
         maxTurns: null,
         worktreePath: matchedExternalWt.worktreePath,
         remoteSessionKey: null,
@@ -871,7 +911,7 @@ export async function readLegacyHudState(hudRoot: string): Promise<WorkCase[]> {
       gitFacts.externalWorktree = !matchedExternalWt.isManagedHudWorktree;
       gitFacts.branch = matchedExternalWt.branch ?? prFacts.binding?.branch ?? null;
       gitFacts.candidateSha = matchedExternalWt.headSha ?? prFacts.headSha;
-      gitFacts.verificationState = "verified";
+      gitFacts.verificationState = matchedExternalWt.headSha && prFacts.headSha === matchedExternalWt.headSha ? "verified" : "unverified";
     } else if (gitFacts.worktreePath) {
       gitFacts.externalWorktree = !isHudManagedWorktreePath(gitFacts.worktreePath, hudRoot);
     }
@@ -896,10 +936,10 @@ export async function readLegacyHudState(hudRoot: string): Promise<WorkCase[]> {
         });
       } else if (matchedExternalWt) {
         const aheadNote =
-          matchedExternalWt.headSha &&
-          prFacts.headSha &&
-          matchedExternalWt.headSha !== prFacts.headSha
-            ? `\n- **Yerel İlerleme Tespit Edildi:** Yerel HEAD (\`${matchedExternalWt.headSha.slice(0, 8)}\`), GitHub PR dalından (\`${prFacts.headSha.slice(0, 8)}\`) farklı; doğrulanıp mevcut PR dalına push edilebilir.`
+          !matchedExternalWt.headSha || !prFacts.headSha
+            ? "\n- **Durum:** Yerel HEAD ve GitHub PR dalı karşılaştırılamadı."
+            : matchedExternalWt.headSha !== prFacts.headSha
+            ? `\n- **Yerel İlerleme Tespit Edildi:** Yerel HEAD (\`${matchedExternalWt.headSha.slice(0, 8)}\`), GitHub PR dalından (\`${prFacts.headSha.slice(0, 8)}\`) farklı. Yayın öncesi dal geçmişini kontrol et.`
             : "\n- **Durum:** Yerel çalışma dizini HEAD'i ile GitHub PR dalı hizalı.";
         turns.push({
           turnId: `radar_wt_${number}`,

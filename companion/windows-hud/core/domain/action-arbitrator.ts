@@ -30,9 +30,9 @@ function defaultExternalReviewOptions(prNumber: number, prAuthor: string | null 
   return [
     {
       id: "audit_latest_commits",
-      badge: "Salt-Okunur Doğrulama",
-      title: `${handle} Tarafından İtilen Son Commit ve Diff'i İncelet`,
-      effect: "Yerel ajan PR dalını salt-okunur kontrol eder; önceki review bulgularınızın kapanıp kapanmadığını raporlar (dala push yapılmaz).",
+      badge: "GitHub",
+      title: `${handle} · PR farkını aç`,
+      effect: "GitHub’da değişen dosyaları gösterir. Mesaj göndermez.",
     },
     {
       id: "prepare_review_comment",
@@ -180,7 +180,35 @@ export class ActionArbitrator {
       };
     }
 
+    // A zero-item approval cannot execute. Offer a real, read-only destination
+    // instead of submitting an empty publication intent.
+    const emptyApproval = primaryAction?.actionId === "approve_publications" && !proposal?.publications?.length;
+    const emptyDecision = primaryAction?.actionId === "resolve_guided_decision" && !proposal?.options?.length;
+    const inspectGate = work.prFacts.gateOnly && work.prFacts.ciState !== "action_required" &&
+      work.prFacts.binding && !work.prFacts.pendingReviewFeedback && !work.prFacts.needsExternalProof &&
+      work.prFacts.mergeState !== "DIRTY" && !proposal?.publications?.length && !proposal?.options?.length &&
+      work.identity.caseRole !== "reviewed_pr" && !work.gitFacts.checks.some(c => c.exitCode) &&
+      ["claim_and_start_local", "approve_publications", "resolve_guided_decision"].includes(primaryAction?.actionId ?? "");
+    const monitorPr = work.prFacts.binding && work.identity.caseRole !== "reviewed_pr" &&
+      work.prFacts.state === "open" && !work.prFacts.isDraft && !work.prFacts.pendingReviewFeedback &&
+      !work.prFacts.needsExternalProof && work.prFacts.mergeState !== "DIRTY" &&
+      work.prFacts.mergeState !== "BEHIND" && !work.prFacts.gateOnly && work.prFacts.ciState !== "failing" &&
+      (work.prFacts.mergeState === "BLOCKED" || work.prFacts.ciState === "pending") &&
+      primaryAction?.actionId === "claim_and_start_local";
+    if (primaryAction && (monitorPr || inspectGate || emptyApproval || emptyDecision || primaryAction.actionId === "collect_external_proof")) {
+      const pr = work.prFacts.binding;
+      primaryAction = {
+        ...primaryAction,
+        actionId: pr ? "open_pr" : "compose_message",
+        verb: inspectGate ? "CI kapısını incele" : pr ? "PR’ı GitHub’da aç" : "Mesaj yaz",
+        detail: pr ? `#${pr.number} · Kontroller ve yorumlar` : work.ownership.activeOwner.shortLabel,
+        rationale: inspectGate ? "GitHub’da ci-gate nedenini kontrol et." : pr ? "İncelemeyi takip et veya PR’a yorum yaz." : "Sonraki görev için mesajını hazırla.",
+        responseMode: "free_conversation",
+        mutatesGitHub: false,
+      };
+    }
     const responseStage = this.buildResponseStage(work, primaryAction, proposal);
+    if (!responseStage.publications?.length) legalPrimaryMap.delete("approve_publications");
     const legalActionIds: ActionId[] = [
       ...legalPrimaryMap.keys(),
       ...(work.ownership.isUnassigned() || work.archived ? [] : (["send_free_turn_message"] as ActionId[])),
@@ -377,10 +405,10 @@ export class ActionArbitrator {
     proposal?: AssistantTurnProposal,
   ): ResponseStagePayload {
     const mode = primary?.responseMode ?? "free_conversation";
-    const supportsInlineFreeChat = !work.archived && !work.ownership.isUnassigned();
+    const supportsInlineFreeChat = !work.archived && (!work.ownership.isUnassigned() || primary?.actionId === "compose_message");
 
     const rawPubs: PublicationDraftSpec[] | undefined =
-      proposal?.publications && proposal.publications.length > 0
+      primary?.actionId === "approve_publications" && proposal?.publications && proposal.publications.length > 0
         ? proposal.publications
         : primary?.actionId === "push_pr_update" && work.prFacts.binding
           ? [
@@ -448,7 +476,7 @@ export class ActionArbitrator {
       ciApprovalNote:
         proposal?.ciApprovalNote ??
         (work.prFacts.ciState === "action_required" && work.prFacts.binding
-          ? `Could a maintainer approve the pending fork CI workflow runs on #${work.prFacts.binding.number} (head ${(work.prFacts.headSha ?? "latest").slice(0, 8)})? ${work.prFacts.actionRequiredWorkflowCount || 1} workflow(s) are currently in action_required with 0 jobs started.`
+          ? `Could a maintainer approve the pending fork CI workflow runs on #${work.prFacts.binding.number} (head ${(work.prFacts.headSha ?? "latest").slice(0, 8)})? ${work.prFacts.actionRequiredWorkflowCount || 1} workflow(s) are currently in action_required.`
           : null),
       draftFixPrompt: proposal?.draftFixPrompt ?? null,
       quickPrompts: proposal?.quickPrompts ?? [],
@@ -484,27 +512,27 @@ export class ActionArbitrator {
     const res = this.resolve(work);
     const snap = work.toSnapshot();
 
-    const urgency: WorkCaseView["urgency"] = work.archived
-      ? "archived"
-      : work.bridgeFacts.phase === "running" ||
-          work.bridgeFacts.phase === "starting" ||
-          (work.prFacts.ciState === "action_required" &&
-            res.primaryAction?.actionId === "prepare_ci_approval_request")
-        ? "waiting"
-        : "your_turn";
+    const pr = work.prFacts;
+    const waitingForRemote = pr.state === "open" &&
+      !pr.pendingReviewFeedback && !pr.needsExternalProof && !pr.isDraft &&
+      (!pr.gateOnly || pr.ciState === "action_required") && pr.mergeState !== "DIRTY" && pr.mergeState !== "BEHIND" && pr.ciState !== "failing" &&
+      !res.responseStage.publications?.length && !work.gitFacts.worktreePathMismatch &&
+      !work.gitFacts.checks.some(c => c.exitCode != null && c.exitCode !== 0) &&
+      (work.identity.caseRole === "reviewed_pr" ||
+        ((pr.mergeState === "BLOCKED" || pr.ciState === "pending" || pr.ciState === "action_required" ||
+          pr.reviewDecision === "REVIEW_REQUIRED") &&
+          ["open_pr", "claim_and_start_local", "prepare_ci_approval_request"].includes(res.primaryAction?.actionId ?? "")));
+    const urgency: WorkCaseView["urgency"] = work.archived ? "archived"
+      : work.bridgeFacts.phase === "running" || work.bridgeFacts.phase === "starting" || waitingForRemote
+        ? "waiting" : "your_turn";
 
-    const ciSummary =
-      work.prFacts.ciState === "action_required"
-        ? `◷ ${work.prFacts.actionRequiredWorkflowCount || 1} fork workflow onay bekliyor`
-        : work.gitFacts.checks.some((c) => c.exitCode !== null && c.exitCode !== 0)
-          ? "! Yerel doğrulama hatası"
-          : work.prFacts.failingCheckNames.length > 0
-            ? `! ${work.prFacts.failingCheckNames[0]}`
-            : work.gitFacts.checks.length > 0
-              ? "✓ Yerel kontroller yeşil"
-              : work.gitFacts.verificationState === "pending"
-                ? "? Git doğrulaması bekliyor"
-                : "? Henüz doğrulanmadı";
+    const ciSummary = {
+      passing: "✓ GitHub CI geçti",
+      failing: `! ${pr.failingCheckNames[0] ?? "GitHub CI başarısız"}`,
+      pending: "◷ GitHub CI sürüyor",
+      action_required: `◷ ${pr.actionRequiredWorkflowCount || 1} iş akışı onay bekliyor`,
+      unknown: pr.gateOnly ? "! ci-gate" : "? GitHub CI bilinmiyor",
+    }[pr.ciState];
 
     const mergeSummary = work.prFacts.mergeState
       ? work.prFacts.mergeState === "CLEAN"
@@ -936,39 +964,7 @@ export class ActionArbitrator {
           now,
         );
       }
-      if (work.ownership.isUnassigned()) {
-        work.transferOwnership(
-          {
-            kind: "local",
-            provider: "codex",
-            targetId: "local-reviewer-audit",
-            label: "Yerel Ajan · Salt-Okunur PR İnceleyici",
-            shortLabel: "Yerel · İnceleyici",
-            handoffId: `hoff_rev_${intent.intentId}`,
-            turnNumber: 1,
-          },
-          "Üçüncü taraf PR üzerinde salt-okunur inceleme oturumu başlatıldı.",
-          now,
-        );
-      }
-      work.appendTurn({
-        turnId: `rev_audit_${intent.intentId}`,
-        handoffId: work.ownership.activeOwner.handoffId ?? "handoff_rev",
-        turnNumber: (work.ownership.activeOwner.turnNumber ?? 0) + 1,
-        speaker: "user",
-        ownerKind: work.ownership.activeOwner.kind,
-        ownerLabel: "İnceleyici Operatör",
-        markdownReply: `PR #${work.identity.number} (@${work.identity.prAuthor ?? "yazar"}) üzerindeki son commit farkı salt-okunur incelemeye alındı.`,
-        createdAt: now,
-      });
-      return {
-        ok: true,
-        intentId: intent.intentId,
-        caseKey: work.identity.caseKey,
-        actionId: intent.actionId,
-        summary: `PR #${work.identity.number} (@${work.identity.prAuthor ?? "yazar"}) salt-okunur inceleme kuyruğuna alındı (push kilitli).`,
-        updatedAt: now,
-      };
+      throw Object.assign(new Error("PR farkını GitHub’da açın."), {code: "OPEN_DIFF_IN_BROWSER"});
     }
 
     if (intent.actionId === "stand_down_duplicate") {

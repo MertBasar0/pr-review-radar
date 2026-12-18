@@ -91,12 +91,28 @@ internal sealed class TrayIconManager : IDisposable
         _topmostItem.Checked = topmost;
     }
 
+    private bool _english;
+    private int _count;
+    public void SetLanguage(bool english)
+    {
+        _english = english;
+        string[] names = english
+          ? new[] { "Show / hide", "Compact (440 DIP)", "Studio (1160 DIP)", "Always on top", "Refresh cases", "Exit" }
+          : new[] { "Göster / gizle", "Kompakt (440 DIP)", "Stüdyo (1160 DIP)", "Her zaman üstte", "Vakaları yenile", "Çıkış" };
+        int index = 0;
+        foreach (ToolStripItem item in _notifyIcon.ContextMenuStrip!.Items)
+            if (item is ToolStripMenuItem) item.Text = names[index++];
+        UpdateYourTurnBadge(_count);
+    }
+
     public void UpdateYourTurnBadge(int yourTurnCount)
     {
         if (_disposed) return;
         string raw = yourTurnCount > 0
             ? $"PR Radar · Odak Sahnesi ({yourTurnCount} Sıra Sende)"
             : "PR Radar · Odak Sahnesi (Bekleyen sıra yok)";
+        _count = yourTurnCount;
+        if (_english) raw = $"PR Radar · Focus Stage ({yourTurnCount} your turn)";
         _notifyIcon.Text = raw.Length <= 63 ? raw : raw[..63];
     }
 

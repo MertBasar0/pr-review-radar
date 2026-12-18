@@ -129,6 +129,15 @@ public partial class MainWindow : Window
         await SceneWebView.EnsureCoreWebView2Async(env);
 
         CoreWebView2 core = SceneWebView.CoreWebView2;
+        core.DocumentTitleChanged += (_, _) => {
+            _english = core.DocumentTitle.EndsWith("Focus Stage", StringComparison.Ordinal);
+            Title = TitleText.Text = _english ? "PR Radar // FOCUS STAGE" : "PR Radar // ODAK SAHNESİ";
+            TopmostButton.ToolTip = _english ? "Always on top" : "Her zaman üstte";
+            LayoutToggleButton.ToolTip = _english ? "Toggle compact and wide layouts" : "Kompakt / geniş görünüm";
+            MinButton.ToolTip = CloseButton.ToolTip = _english ? "Hide to tray" : "Sistem tepsisine küçült";
+            _tray?.SetLanguage(_english);
+            UpdateModeBadge();
+        };
         core.Settings.AreDevToolsEnabled = _options.EnableDevTools;
         core.Settings.AreDefaultContextMenusEnabled = _options.EnableDevTools;
         core.Settings.IsStatusBarEnabled = false;
@@ -358,11 +367,17 @@ public partial class MainWindow : Window
         }
     }
 
+    private bool _english;
     private void UpdateModeBadge()
     {
         double w = ActualWidth > 0 ? ActualWidth : Width;
         string modeLabel = w < LayoutModeController.ThresholdDip ? "Kompakt" : "Stüdyo";
         string envTag = _options.LiveMutations ? "CANLI" : "DENEME";
+        if (_english) {
+            modeLabel = w < LayoutModeController.ThresholdDip ? "Compact" : "Studio";
+            envTag = _options.LiveMutations ? "LIVE" : "DEMO";
+        }
+        ModeBadgeText.ToolTip = "2026.12.18.1";
         ModeBadgeText.Text = $"{envTag} · {modeLabel} · {Math.Round(w)} DIP";
     }
 
@@ -522,6 +537,31 @@ public partial class MainWindow : Window
         {
             WriteSmokeFailureAndExit("Timed out waiting for WebView2 Odak Sahnesi hydration from Node sidecar.");
             return;
+        }
+
+        // Exercise both directions without reloading or submitting a task.
+        for (int pass = 0; pass < 2; pass++)
+        {
+            string result = await SceneWebView.CoreWebView2.ExecuteScriptAsync("""
+              (() => {
+                const before = document.documentElement.lang;
+                document.querySelector('#language-toggle').click();
+                return before !== document.documentElement.lang;
+              })()
+              """);
+            await Task.Delay(80);
+            string layoutOk = await SceneWebView.CoreWebView2.ExecuteScriptAsync("""
+              (() => {
+                const bar = document.querySelector('.ds-topbar-tools');
+                const expected = document.documentElement.lang === 'en' ? 'Discover' : 'Yüzey Keşfi';
+                return bar.innerText.includes(expected) && bar.scrollWidth <= bar.clientWidth + 1;
+              })()
+              """);
+            if (result != "true" || layoutOk != "true")
+            {
+                WriteSmokeFailureAndExit("Compact language toggle or toolbar overflow");
+                return;
+            }
         }
 
         // Toggle layout 440 DIP -> 1160 DIP Wide Studio and verify WCAG contrast >= 4.5 across ALL 5 themes!

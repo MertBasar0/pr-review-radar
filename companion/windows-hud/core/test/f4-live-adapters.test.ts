@@ -161,6 +161,9 @@ test("F4 LiveMutationAdapter enforces viewer match, scrubber, and reviewed_pr br
         assert.match(bodyContent, /LGTM/);
         return { stdout: "https://github.com/openclaw/openclaw/pull/207143#issuecomment-1\n", stderr: "" };
       }
+      if (file === "gh" && args.includes("repos/openclaw/openclaw/pulls/218567")) {
+        return {stdout: JSON.stringify({state:"open",sha:"1".repeat(40),branch:"fix/bedrock",fork:"MertBasar0/openclaw"}),stderr:""};
+      }
       if (file === "git" && args.includes("remote") && args.includes("-v")) {
         return {
           stdout: [

@@ -1,3 +1,29 @@
+# PR Review Radar · Windows HUD
+
+## Focus Stage / Odak Sahnesi · 2026.12.18.1
+
+Run on Windows x64 with Node.js 24+, Git, authenticated GitHub CLI, WebView2, PowerShell 7, pnpm and the .NET 10 SDK (Desktop Runtime for a prebuilt host). Configure Clawhandoff and a worker for local tasks. Robo is disabled in the standard launcher.
+
+1. From this folder, create `state/config.json` using the configuration example below. Set your GitHub handle, repositories and `handoff.localRepoPath` to a local clone. Check `gh auth status`.
+2. Build and test from PowerShell.
+
+   ```powershell
+   ./Build-OdakSahnesi.ps1
+   ./Build-Launcher.ps1
+   node --test "core/test/*.test.ts"
+   ```
+
+3. Start `Baslat-OdakSahnesi.cmd` or `bin/pr-radar.exe`. Optionally run `./Install-Shortcuts.ps1`. Open the same database again to show a hidden window. Use **Exit** in the tray before replacing files. Back up `state/` with Radar closed.
+4. Use the header to change language (Turkish or English), theme, palette and width. Agent replies, user text and historical records retain their original language. Some diagnostics and task templates remain in Turkish.
+
+The pilot is opt-in. Once enabled, it scans, claims, starts the selected worker, pushes and opens a PR without another prompt. A lost create response is reconciled against the author, branch and commit. The pilot does not independently certify a passing test suite. Manual publication retains its existing approval flow.
+
+Checks are tied to the observed PR head. An isolated ci-gate failure links to GitHub checks. Pending approval evidence is best effort, limited to the first 100 pending repository runs. A stale local checkout or changed session stops a manual dispatch before sending. External worktrees are preserved during cleanup.
+
+## Legacy Relay reference
+
+The following notes describe the earlier PowerShell interface, retained for compatibility. Its launch instructions and control names apply to Relay only.
+
 # PR Review Radar — Windows Sticky Note HUD
 
 A compact WPF + System Tray desktop sticky-note companion for `@mertbasar0/pr-review-radar`, powered by [`pr-radar-engine.mjs`](../../templates/pr-review-radar/workspace/scripts/pr-radar-engine.mjs), [`resolve-mergeability.mjs`](../../templates/pr-review-radar/workspace/scripts/resolve-mergeability.mjs), and [`watch-and-vet-engine.mjs`](../../templates/pr-review-radar/workspace/scripts/watch-and-vet-engine.mjs).

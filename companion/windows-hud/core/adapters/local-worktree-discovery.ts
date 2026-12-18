@@ -107,7 +107,7 @@ export function matchWorktreeForPr(
 
   if (prBranch) {
     const byExactBranch = worktrees.find((w) => w.branch === prBranch);
-    if (byExactBranch) return byExactBranch;
+    return byExactBranch ?? null;
   }
 
   if (prHeadSha && prHeadSha.length >= 12) {
@@ -126,4 +126,32 @@ export function matchWorktreeForPr(
   }
 
   return null;
+}
+
+
+/** Re-read the checkout at the boundary; a user can switch branches after a sweep. */
+export async function verifyCheckout(
+  work: import("../domain/work-case.ts").WorkCase,
+  run: import("./live-mutation-adapter.ts").CommandRunner,
+  rawPath = work.gitFacts.worktreePath,
+  requireCandidate = true,
+): Promise<string> {
+  if (!rawPath) throw new Error("Çalışma dizini bulunamadı.");
+  const dir = normalizePathForCompare(rawPath);
+  const git = async (...args: string[]) =>
+    (await run("git", ["-C", dir, ...args], { timeoutMs: 10000 })).stdout.trim();
+  const [root, branch, head] = await Promise.all([
+    git("rev-parse", "--show-toplevel"), git("branch", "--show-current"), git("rev-parse", "HEAD"),
+  ]);
+  const expectedBranch = work.gitFacts.branch ?? (work.gitFacts.externalWorktree ? work.prFacts.binding?.branch : null);
+  const candidate = work.gitFacts.candidateSha;
+  if (!root || normalizePathForCompare(root) !== dir || !/^[0-9a-f]{40}$/i.test(head) ||
+      (expectedBranch && branch !== expectedBranch) ||
+      (requireCandidate && candidate && candidate !== head)) {
+    throw Object.assign(new Error(
+      `Çalışma dizini değişti. Beklenen: ${expectedBranch ?? "HEAD"} ${candidate?.slice(0,8) ?? ""}. ` +
+      `Bulunan: ${branch || "HEAD"} ${head.slice(0,8)}. Yenile ve doğru dalı seç.`,
+    ), {code: "CHECKOUT_CHANGED"});
+  }
+  return head;
 }

@@ -1,3 +1,4 @@
+import { ui, initialLanguage, setLanguage } from "./language.ts";
 import type { JSX } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type {
@@ -46,6 +47,7 @@ const AGENT_EXECUTION_ACTIONS: ReadonlySet<ActionId> = new Set<ActionId>([
 type AgentPickerState =
   | {
       kind: "case_intent";
+      caseKey: string;
       partial: Omit<IntentMessage, "intentId" | "caseKey">;
       title: string;
     }
@@ -78,22 +80,22 @@ function describeCaseRole(
     case "reviewed_pr":
       return {
         glyph: "○",
-        railLabel: cleanAuthor ? `İncelediğim · @${cleanAuthor}` : "İncelediğim PR",
-        heroSignature: cleanAuthor ? `İncelediğim PR · @${cleanAuthor}` : "İncelediğim PR",
+        railLabel: cleanAuthor ? `${ui("İncelediğim")} · @${cleanAuthor}` : ui("İncelediğim PR"),
+        heroSignature: cleanAuthor ? `${ui("İncelediğim PR")} · @${cleanAuthor}` : ui("İncelediğim PR"),
         isReviewer: true,
       };
     case "coauthored_pr":
       return {
         glyph: "▣",
-        railLabel: cleanAuthor ? `Ortak · @${cleanAuthor}` : "Ortak PR",
-        heroSignature: cleanAuthor ? `Ortak PR · @${cleanAuthor}` : "Ortak PR",
+        railLabel: cleanAuthor ? `${ui("Ortak")} · @${cleanAuthor}` : ui("Ortak PR"),
+        heroSignature: cleanAuthor ? `${ui("Ortak PR")} · @${cleanAuthor}` : ui("Ortak PR"),
         isReviewer: false,
       };
     case "authored_pr":
       return {
         glyph: "■",
-        railLabel: "Benim PR'ım",
-        heroSignature: "Benim PR'ım",
+        railLabel: ui("Benim PR'ım"),
+        heroSignature: ui("Benim PR'ım"),
         isReviewer: false,
       };
     case "issue_work":
@@ -101,7 +103,7 @@ function describeCaseRole(
       return {
         glyph: "◇",
         railLabel: hasBoundPr ? "Issue → PR" : "Issue",
-        heroSignature: hasBoundPr ? "Issue · PR bağlı" : "Issue · PR yok",
+        heroSignature: hasBoundPr ? ui("Issue · PR bağlı") : ui("Issue · PR yok"),
         isReviewer: false,
       };
   }
@@ -172,6 +174,9 @@ function formatSweepClock(iso: string | null): string | null {
 }
 
 export function App(): JSX.Element {
+  const [language, changeLanguage] = useState(initialLanguage);
+  const en = language === "en";
+  useEffect(() => { setLanguage(language); }, [language]);
   const bridge = useMemo(() => createHostBridgeClient(), []);
 
   const [cases, setCases] = useState<WorkCaseView[]>([]);
@@ -217,6 +222,7 @@ export function App(): JSX.Element {
   const [pickerAnalysisOnly, setPickerAnalysisOnly] = useState<boolean>(false);
 
   const [selectedOptionByCase, setSelectedOptionByCase] = useState<Record<string, string>>({});
+  const sentDrafts = useRef(new Map<string, string>());
   const [selectedPubsByCase, setSelectedPubsByCase] = useState<Record<string, string[]>>({});
   const [fixDraftByCase, setFixDraftByCase] = useState<Record<string, string>>({});
   const [freeChatByCase, setFreeChatByCase] = useState<Record<string, string>>({});
@@ -376,11 +382,16 @@ export function App(): JSX.Element {
       } else if (msg.type === "host.intentResult") {
         endFlight();
         if (!msg.payload.ok) {
-          showToast("err", msg.payload.error ?? "İşlem çekirdek kuralları tarafından reddedildi.");
+          showToast("err", msg.payload.error ?? ui("İşlem çekirdek kuralları tarafından reddedildi."));
           return;
         }
         const rec: ActionReceipt | undefined = msg.payload.receipt;
         if (rec) {
+          if (rec.ok && rec.actionId === "send_free_turn_message") {
+            setFreeChatByCase(prev => prev[rec.caseKey]?.trim() === sentDrafts.current.get(rec.intentId)
+              ? { ...prev, [rec.caseKey]: "" } : prev);
+            sentDrafts.current.delete(rec.intentId);
+          }
           if (rec.clipboardText) {
             void navigator.clipboard?.writeText(rec.clipboardText).catch(() => undefined);
           }
@@ -451,6 +462,7 @@ export function App(): JSX.Element {
 
   const yourTurnCount = cases.filter((c) => c.urgency === "your_turn").length;
   const waitingCount = cases.filter((c) => c.urgency === "waiting").length;
+  const workerActive = cases.some(c => ["ÇALIŞIYOR","BAŞLATILIYOR"].includes(c.verdict.stamp));
   const startingCount = cases.filter((c) => c.verdict?.stamp === "BAŞLATILIYOR").length;
   const totalPausedCount = cases.reduce((acc, c) => acc + c.pausedOwners.length, 0);
   const activeIssueNumbers = useMemo(() => {
@@ -468,7 +480,7 @@ export function App(): JSX.Element {
     if (!bridge.isNativeHost) return;
     const autoActive = Boolean(automation?.enabled) || Boolean(automation?.tickInProgress);
     const hasBackgroundWork =
-      waitingCount > 0 || Boolean(discovery?.analysisRunning) || autoActive;
+      workerActive || Boolean(discovery?.analysisRunning) || autoActive;
     if (!hasBackgroundWork) return;
     const intervalMs = startingCount > 0 ? 2_000 : autoActive ? 3_000 : 4_500;
     const timer = window.setInterval(() => {
@@ -477,7 +489,7 @@ export function App(): JSX.Element {
     return () => window.clearInterval(timer);
   }, [
     bridge,
-    waitingCount,
+    workerActive,
     startingCount,
     discovery?.analysisRunning,
     automation?.enabled,
@@ -523,7 +535,14 @@ export function App(): JSX.Element {
     setPickerAnalysisOnly(isNoNewFixFailure);
     setAgentPicker({
       kind: "case_intent",
-      partial,
+      caseKey: activeCase.identity.caseKey,
+      partial: {
+        ...partial,
+        expectedHandoffId: activeCase.activeOwner.handoffId ?? null,
+        expectedTurnId: activeCase.activeOwner.turnId ?? null,
+        expectedCandidateSha: activeCase.gitFacts.candidateSha,
+        expectedPrHead: activeCase.prFacts.headSha,
+      },
       title: `#${activeCase.identity.number} İçin Oturuma Devam Et (Resume) veya Asistan Seç`,
     });
   };
@@ -573,10 +592,19 @@ export function App(): JSX.Element {
         assistantKind: ps.assistantKind,
         sessionId: ps.sessionId,
         runtime: ps.runtime === "wsl" ? "wsl" : "win32",
-        cwd: activeCase.gitFacts.worktreePath ?? ps.cwd,
+        cwd: ps.cwd ?? activeCase.gitFacts.worktreePath,
         label: ps.label,
       },
     });
+  };
+
+  const trackIntent = (partial: Pick<IntentMessage, "actionId" | "messageText">) => {
+    const id = nextIntentId(partial.actionId);
+    if (partial.actionId === "send_free_turn_message" && partial.messageText) {
+      sentDrafts.current.clear();
+      sentDrafts.current.set(id, partial.messageText);
+    }
+    return id;
   };
 
   const dispatchIntent = (partial: Omit<IntentMessage, "intentId" | "caseKey">) => {
@@ -601,10 +629,12 @@ export function App(): JSX.Element {
     bridge.send({
       type: "intent.dispatch",
       intent: {
-        intentId: nextIntentId(partial.actionId),
+        intentId: trackIntent(partial),
         caseKey: activeCase.identity.caseKey,
         expectedHandoffId: activeCase.activeOwner.handoffId ?? null,
         expectedTurnId: activeCase.activeOwner.turnId ?? null,
+        expectedCandidateSha: activeCase.gitFacts.candidateSha,
+        expectedPrHead: activeCase.prFacts.headSha,
         ...partial,
       },
     });
@@ -629,7 +659,7 @@ export function App(): JSX.Element {
   const fixPromptDraft =
     fixDraftByCase[caseKey] ??
     activeCase?.responseStage.draftFixPrompt ??
-    "Başarısız kontrolü kök neden düzeyinde düzeltip testleri yeniden doğrula.";
+    ui("Başarısız kontrolü kök neden düzeyinde düzeltip testleri yeniden doğrula.");
 
   const selectedOptionId =
     selectedOptionByCase[caseKey] ??
@@ -641,9 +671,18 @@ export function App(): JSX.Element {
   const handlePrimaryCta = () => {
     if (!activeCase?.primaryAction || inFlight) return;
     const act = activeCase.primaryAction;
+    if (act.actionId === "compose_message") {
+      document.getElementById(`free-chat-${activeCase.identity.number}`)?.focus();
+      return;
+    }
+    if (act.actionId === "transfer_ownership") {
+      openAgentPickerForCase({ actionId: "transfer_ownership" });
+      return;
+    }
 
     if (act.actionId === "prepare_ci_approval_request" && activeCase.responseStage.ciApprovalNote) {
       handleCopyText(activeCase.responseStage.ciApprovalNote, "Fork CI onay notu");
+      return;
     }
 
     if (act.actionId === "approve_publications") {
@@ -699,7 +738,7 @@ export function App(): JSX.Element {
       actionId: "send_free_turn_message",
       messageText: trimmed,
     });
-    setFreeChatByCase((prev) => ({ ...prev, [caseKey]: "" }));
+
   };
 
   const handleSecondarySelect = (sec: SecondaryActionView) => {
@@ -773,31 +812,37 @@ export function App(): JSX.Element {
       data-consult-open={consultOpen && !discoveryOpen && layoutMode === "wide" ? "true" : "false"}
     >
       {/* LAYER 1: Plain-Text Instrument Topbar (Zero Pill Soup, Read-Only Consult Counter) */}
-      <header className="ds-topbar telemetry-strip" aria-label="Odak Sahnesi durum ve görünüm şeridi">
+      <header className="ds-topbar telemetry-strip" aria-label={ui("Odak Sahnesi durum ve görünüm şeridi")}>
         <div className="ds-topbar-left">
-          <span className="ds-wordmark">Odak Sahnesi</span>
+          <span className="ds-wordmark">{ui("Odak Sahnesi")}</span>
           <span className="ds-topbar-counts">
-            <strong>{yourTurnCount}</strong> sıra sende
+            <strong>{yourTurnCount}</strong> {ui("sıra sende")}
             <span className="ds-hide-compact">
               {waitingCount > 0 ? (
                 <>
                   {" · "}
-                  <strong>{waitingCount}</strong> bekliyor
+                  <strong>{waitingCount}</strong> {ui("bekliyor")}
                 </>
               ) : null}
               {roleCounts.reviewed > 0 ? (
                 <>
                   {" · "}
-                  <strong>{roleCounts.reviewed}</strong> incelediğim
+                  <strong>{roleCounts.reviewed}</strong> {ui("incelediğim")}
                 </>
               ) : null}
               {" · "}
-              <strong>{totalPausedCount}</strong> askıda
+              <strong>{totalPausedCount}</strong> {ui("askıda")}
             </span>
           </span>
         </div>
 
         <div className="ds-topbar-tools">
+          <button id="language-toggle" className="ds-link" type="button" aria-label={en ? "Türkçe" : "English"}
+            onClick={() => {
+              const lang = en ? "tr" : "en";
+              setLanguage(lang);
+              changeLanguage(lang);
+            }}>{en ? "TR" : "EN"}</button>
           <button
             type="button"
             className="ds-link ds-link-auto"
@@ -806,18 +851,18 @@ export function App(): JSX.Element {
             title={
               automation?.enabled
                 ? `Otomasyon açık (${automation.targetAgentLabel}) — ${automation.currentPhaseSummary}`
-                : "60 sn'lik uçtan uca Otomasyon Pilotu'nu ve işlem özetini aç"
+                : ui("60 sn'lik uçtan uca Otomasyon Pilotu'nu ve işlem özetini aç")
             }
             onClick={() => setDiscoveryOpen(true)}
           >
             <span>
               {automation?.enabled
-                ? `● Otomasyon AÇIK${
+                ? `● ${en ? "Pilot ON" : "Otomasyon AÇIK"}${
                     automation.stats.openedPrCount > 0
                       ? ` · ${automation.stats.openedPrCount} PR`
                       : ""
                   }`
-                : "○ Otomasyon"}
+                : ui("○ Otomasyon")}
             </span>
           </button>
 
@@ -828,7 +873,7 @@ export function App(): JSX.Element {
             onClick={() => setDiscoveryOpen((v) => !v)}
           >
             <span>
-              Yüzey Keşfi{discoveryTotalCount > 0 ? ` ${discoveryTotalCount}` : ""}
+              {ui("Yüzey Keşfi")}{discoveryTotalCount > 0 ? ` ${discoveryTotalCount}` : ""}
             </span>
           </button>
 
@@ -842,39 +887,39 @@ export function App(): JSX.Element {
               bridge.send({ type: "cases.refresh", includeArchived: next, liveSweep: false });
             }}
           >
-            <span>Arşiv</span>
+            <span>{ui("Arşiv")}</span>
           </button>
 
           <label htmlFor="theme-select" className="sr-only">
-            Görünüm teması
+            {ui("Görünüm teması")}
           </label>
           <select
             id="theme-select"
-            aria-label="Görünüm teması"
+            aria-label={ui("Görünüm teması")}
             className="ds-select"
             value={theme}
             onChange={(e) => setTheme((e.target as HTMLSelectElement).value as HostThemeId)}
           >
-            <option value="atlas">Atlas (Varsayılan)</option>
-            <option value="atlas-gece">Atlas Grafit</option>
-            <option value="obsidian">Klasik: Obsidian</option>
-            <option value="cyberpunk">Klasik: Cyberpunk</option>
-            <option value="light">Klasik: Polar</option>
+            <option value="atlas">{ui("Atlas (Varsayılan)")}</option>
+            <option value="atlas-gece">{ui("Atlas Grafit")}</option>
+            <option value="obsidian">{ui("Klasik: Obsidian")}</option>
+            <option value="cyberpunk">{ui("Klasik: Cyberpunk")}</option>
+            <option value="light">{ui("Klasik: Polar")}</option>
           </select>
 
           <label htmlFor="palette-select" className="sr-only">
-            Erişilebilirlik durum paleti
+            {ui("Erişilebilirlik durum paleti")}
           </label>
           <select
             id="palette-select"
-            aria-label="Erişilebilirlik durum paleti"
+            aria-label={ui("Erişilebilirlik durum paleti")}
             className="ds-select ds-hide-compact"
             value={palette}
             onChange={(e) => setPalette((e.target as HTMLSelectElement).value as PaletteMode)}
           >
-            <option value="std">Palet: Standart</option>
-            <option value="cb">Palet: Renk Körlüğü</option>
-            <option value="mono">Palet: Yüksek Kontrast</option>
+            <option value="std">{ui("Palet: Standart")}</option>
+            <option value="cb">{ui("Palet: Renk Körlüğü")}</option>
+            <option value="mono">{ui("Palet: Yüksek Kontrast")}</option>
           </select>
 
           <button
@@ -882,25 +927,25 @@ export function App(): JSX.Element {
             className="ds-link"
             aria-label={
               layoutMode === "compact"
-                ? "Geniş stüdyo yerleşimine (1160 DIP) geç"
-                : "Kompakt refakatçi yerleşimine (440 DIP) geç"
+                ? ui("Geniş stüdyo yerleşimine (1160 DIP) geç")
+                : ui("Kompakt refakatçi yerleşimine (440 DIP) geç")
             }
             onClick={() => bridge.send({ type: "window.setLayoutMode", mode: "toggle" })}
           >
-            <span>{layoutMode === "compact" ? "Geniş 1160" : "Kompakt 440"}</span>
+            <span>{layoutMode === "compact" ? ui("Geniş 1160") : ui("Kompakt 440")}</span>
           </button>
 
           <button
             type="button"
             className="ds-link mono"
-            aria-label="Vakaları GitHub ve yerelden yenile"
+            aria-label={ui("Vakaları GitHub ve yerelden yenile")}
             disabled={sweepInProgress}
             title={
               sweepInProgress
-                ? "GitHub PR/CI durumları ve yerel oturumlar taranıyor…"
+                ? ui("GitHub PR/CI durumları ve yerel oturumlar taranıyor…")
                 : sweepClock
                   ? `Son GitHub taraması: ${sweepClock} — Şimdi yenilemek için tıkla`
-                  : "GitHub PR/CI durumlarını ve yerel oturumları şimdi yenile"
+                  : ui("GitHub PR/CI durumlarını ve yerel oturumları şimdi yenile")
             }
             onClick={() => {
               setSweepInProgress(true);
@@ -912,7 +957,7 @@ export function App(): JSX.Element {
               <Icon name="refresh" size={12} />
             </span>
             <span className="ds-hide-compact">
-              {sweepInProgress ? "Taranıyor…" : sweepClock ? `Yenile · ${sweepClock}` : "Yenile"}
+              {sweepInProgress ? ui("Taranıyor…") : sweepClock ? `${ui("Yenile")} · ${sweepClock}` : ui("Yenile")}
             </span>
           </button>
         </div>
@@ -920,17 +965,17 @@ export function App(): JSX.Element {
 
       <div className="ds-body">
         {/* LAYER 2: Hairline Diagnostic Case Rail (Shape Glyph + #Number + Single Stamp) */}
-        <nav className="ds-rail" aria-label="Vaka şeridi ve filtreleme">
+        <nav className="ds-rail" aria-label={ui("Vaka şeridi ve filtreleme")}>
           <div className="ds-rail-tools">
             <div className="ds-search-wrap">
               <label htmlFor="case-search-input" className="sr-only">
-                PR veya Issue numarası, başlık, durum damgası ya da yazar ara
+                {ui("PR veya Issue numarası, başlık, durum damgası ya da yazar ara")}
               </label>
               <input
                 id="case-search-input"
                 type="search"
                 className="ds-search"
-                placeholder="#numara, başlık, durum veya @yazar…"
+                placeholder={ui("#numara, başlık, durum veya @yazar…")}
                 value={searchQuery}
                 onInput={(e) => setSearchQuery((e.target as HTMLInputElement).value)}
               />
@@ -938,7 +983,7 @@ export function App(): JSX.Element {
                 <button
                   type="button"
                   className="ds-search-clear"
-                  aria-label="Aramayı temizle"
+                  aria-label={ui("Aramayı temizle")}
                   onClick={() => setSearchQuery("")}
                 >
                   ×
@@ -946,14 +991,14 @@ export function App(): JSX.Element {
               ) : null}
             </div>
 
-            <div className="ds-roles" role="group" aria-label="Vaka rolü filtresi">
+            <div className="ds-roles" role="group" aria-label={ui("Vaka rolü filtresi")}>
               <button
                 type="button"
                 className="ds-role-tab"
                 aria-pressed={roleFilter === "all"}
                 onClick={() => setRoleFilter("all")}
               >
-                Tümü {roleCounts.all}
+                {ui("Tümü")} {roleCounts.all}
               </button>
               <button
                 type="button"
@@ -961,7 +1006,7 @@ export function App(): JSX.Element {
                 aria-pressed={roleFilter === "mine"}
                 onClick={() => setRoleFilter("mine")}
               >
-                Benim {roleCounts.mine}
+                {ui("Benim")} {roleCounts.mine}
               </button>
               <button
                 type="button"
@@ -969,7 +1014,7 @@ export function App(): JSX.Element {
                 aria-pressed={roleFilter === "coauthored"}
                 onClick={() => setRoleFilter("coauthored")}
               >
-                Ortak {roleCounts.coauthored}
+                {ui("Ortak")} {roleCounts.coauthored}
               </button>
               <button
                 type="button"
@@ -977,7 +1022,7 @@ export function App(): JSX.Element {
                 aria-pressed={roleFilter === "reviewed"}
                 onClick={() => setRoleFilter("reviewed")}
               >
-                İncelediğim {roleCounts.reviewed}
+                {ui("İncelediğim")} {roleCounts.reviewed}
               </button>
               <button
                 type="button"
@@ -999,7 +1044,7 @@ export function App(): JSX.Element {
             }}
           >
             {filteredCases.length === 0 ? (
-              <div className="ds-rail-empty">Filtreyle eşleşen vaka yok.</div>
+              <div className="ds-rail-empty">{ui("Filtreyle eşleşen vaka yok.")}</div>
             ) : (
               filteredCases.map((c) => {
                 const isSelected = activeCase?.identity.caseKey === c.identity.caseKey;
@@ -1010,7 +1055,7 @@ export function App(): JSX.Element {
                   Boolean(c.prFacts.binding),
                 );
                 const verdict = c.verdict ?? {
-                  stamp: "AKTİF",
+                  stamp: ui("AKTİF"),
                   tone: "run" as const,
                   sentence: c.activeDomainLabel,
                 };
@@ -1020,7 +1065,7 @@ export function App(): JSX.Element {
                     type="button"
                     className="ds-case case-card"
                     aria-current={isSelected ? "true" : undefined}
-                    aria-label={`${roleMeta.railLabel} #${displayNum}, durum ${verdict.stamp}: ${c.identity.title}`}
+                    aria-label={`${roleMeta.railLabel} #${displayNum}, durum ${ui(verdict.stamp)}: ${c.identity.title}`}
                     onClick={() => {
                       setSelectedKey(c.identity.caseKey);
                       setDiscoveryOpen(false);
@@ -1038,7 +1083,7 @@ export function App(): JSX.Element {
                     <span className="ds-case-head">
                       <span className="ds-case-num">#{displayNum}</span>
                       <span className="ds-stamp" data-tone={verdict.tone}>
-                        {verdict.stamp}
+                        {ui(verdict.stamp)}
                       </span>
                     </span>
                     <span className="ds-case-title">{c.identity.title}</span>
@@ -1083,8 +1128,8 @@ export function App(): JSX.Element {
               showToast(
                 "ok",
                 enabled
-                  ? "Otomasyon Pilotu başlatıldı — her 60 sn temiz adaylar taranacak."
-                  : "Otomasyon Pilotu durduruldu.",
+                  ? ui("Otomasyon Pilotu başlatıldı — her 60 sn temiz adaylar taranacak.")
+                  : ui("Otomasyon Pilotu durduruldu."),
               );
               bridge.send({
                 type: "automation.set",
@@ -1131,9 +1176,9 @@ export function App(): JSX.Element {
             }}
           />
         ) : activeCase && activeRoleMeta ? (
-          <main className="ds-stage" aria-label="Aktif vaka odak sahnesi">
+          <main className="ds-stage" aria-label={ui("Aktif vaka odak sahnesi")}>
             {/* LAYER 3: Pinned 1-Second Case Identity & Verdict Hero */}
-            <section className="ds-hero" aria-label="Vaka kimliği ve anlık teşhis">
+            <section className="ds-hero" aria-label={ui("Vaka kimliği ve anlık teşhis")}>
               <div className="ds-signature-row">
                 <span className="ds-signature" data-role={activeCase.identity.caseRole}>
                   {activeRoleMeta.glyph} {activeRoleMeta.heroSignature}
@@ -1142,7 +1187,7 @@ export function App(): JSX.Element {
                     target="_blank"
                     rel="noopener noreferrer"
                     className="ds-signature-num"
-                    title="GitHub üzerinde aç"
+                    title={ui("GitHub üzerinde aç")}
                   >
                     #{activeDisplayNumber} ↗
                   </a>
@@ -1158,16 +1203,23 @@ export function App(): JSX.Element {
                 data-tone={activeCase.verdict?.tone ?? "run"}
               >
                 <span className="ds-verdict-stamp">
-                  {activeCase.verdict?.stamp ?? "AKTİF"}
+                  {ui(activeCase.verdict?.stamp ?? ui("AKTİF"))}
                 </span>
                 <span className="ds-verdict-text">
-                  {activeCase.verdict?.sentence ?? activeCase.activeDomainLabel}
+                  {ui(activeCase.verdict?.sentence ?? activeCase.activeDomainLabel)}
                 </span>
               </div>
 
               <div className="ds-plumbing-row">
                 <div className="ds-plumbing">
-                  <span className="owner-capsule">{activeCase.activeOwner.shortLabel}</span>
+                  <span className="owner-capsule">{ui(activeCase.activeOwner.shortLabel)}
+                    {activeCase.activeOwner.provider === "claude-resume" ? " · CLI · acceptEdits"
+                      : activeCase.activeOwner.provider === "codex-resume" ? " · CLI · full-auto"
+                      : activeCase.activeOwner.handoffId ? " · Clawhandoff" : ""}
+                  </span>
+                  {activeCase.prFacts.binding && (
+                    <span>{ui(activeCase.telemetry.ciSummary)}</span>
+                  )}
                   {activeCase.telemetry.headSha ? (
                     <>
                       <span className="ds-plumbing-sep">·</span>
@@ -1200,7 +1252,7 @@ export function App(): JSX.Element {
                         className="ds-plumbing-btn"
                         onClick={() => setPausedModalOpen(true)}
                       >
-                        ⏸ {activeCase.pausedOwners.length} askıda (
+                        ⏸ {activeCase.pausedOwners.length} {ui("askıda (")}
                         {activeCase.pausedOwners[0]!.owner.shortLabel})
                       </button>
                     </>
@@ -1208,7 +1260,7 @@ export function App(): JSX.Element {
                   {activeCase.telemetry.consultationTurnCount > 0 ? (
                     <>
                       <span className="ds-plumbing-sep">·</span>
-                      <span>danışma: {activeCase.telemetry.consultationTurnCount} tur</span>
+                      <span>{ui("danışma:")} {activeCase.telemetry.consultationTurnCount} {ui("tur")}</span>
                     </>
                   ) : null}
                 </div>
@@ -1219,10 +1271,10 @@ export function App(): JSX.Element {
                       <button
                         type="button"
                         className="ds-btn"
-                        title="Bağlı asistanın açık masaüstü penceresini öne getir"
+                        title={ui("Bağlı asistanın açık masaüstü penceresini öne getir")}
                         onClick={() => handleFocusHarnessWindow(activeOwnerHarnessKind)}
                       >
-                        <span>↗ Oturumu öne getir</span>
+                        <span>{ui("↗ Oturumu öne getir")}</span>
                       </button>
                     ) : null}
 
@@ -1241,7 +1293,7 @@ export function App(): JSX.Element {
                         }
                       >
                         <span>
-                          {activeCase.activeOwner.handoffId ? "Asistan değiştir" : "Asistan seç"}
+                          {activeCase.activeOwner.handoffId ? ui("Asistan değiştir") : ui("Asistan seç")}
                         </span>
                       </button>
                     ) : null}
@@ -1254,11 +1306,11 @@ export function App(): JSX.Element {
                         aria-expanded={actionsMenuOpen}
                         onClick={() => setActionsMenuOpen((v) => !v)}
                       >
-                        <span>İşlemler ▾</span>
+                        <span>{ui("İşlemler ▾")}</span>
                       </button>
 
                       {actionsMenuOpen ? (
-                        <div className="ds-menu" role="menu" aria-label="İkincil vaka işlemleri">
+                        <div className="ds-menu" role="menu" aria-label={ui("İkincil vaka işlemleri")}>
                           {activeCase.secondaryActions.map((sec) => (
                             <button
                               key={`${sec.actionId}_${sec.pausedId ?? sec.label}`}
@@ -1267,8 +1319,8 @@ export function App(): JSX.Element {
                               className="ds-menu-item"
                               onClick={() => handleSecondarySelect(sec)}
                             >
-                              <span className="ds-menu-item-title">{sec.label}</span>
-                              <span className="ds-menu-item-desc">{sec.description}</span>
+                              <span className="ds-menu-item-title">{ui(sec.label)}</span>
+                              <span className="ds-menu-item-desc">{ui(sec.description)}</span>
                             </button>
                           ))}
                         </div>
@@ -1283,9 +1335,9 @@ export function App(): JSX.Element {
               activeCase.priorSessions.length > 0 ? (
                 <div
                   className="ds-session-bar"
-                  aria-label="Tespit edilen geçmiş harness oturumları ve köprü aksiyonları"
+                  aria-label={ui("Tespit edilen geçmiş harness oturumları ve köprü aksiyonları")}
                 >
-                  <span className="ds-label mono">Geçmiş oturumlar:</span>
+                  <span className="ds-label mono">{ui("Geçmiş oturumlar:")}</span>
                   {activeCase.priorSessions.map((ps) => {
                     const expectedResumeHandoffId = `resume_${ps.assistantKind}_${ps.sessionId}`;
                     const isBoundHere =
@@ -1304,7 +1356,7 @@ export function App(): JSX.Element {
                           ps.assistantKind === "agy") ? (
                           isBoundHere ? (
                             <span className="ds-stamp" data-tone="ok">
-                              KÖPRÜ BAĞLI
+                              {ui("KÖPRÜ BAĞLI")}
                             </span>
                           ) : (
                             <button
@@ -1314,7 +1366,7 @@ export function App(): JSX.Element {
                               title={`${ps.label} oturumuna doğrudan resume köprüsü bağla (alttaki mesaj kutusu doğrudan bu oturuma yazar)`}
                               onClick={() => handleBindPriorSession(ps)}
                             >
-                              ⇄ Köprü bağla
+                              {ui("⇄ Köprü bağla")}
                             </button>
                           )
                         ) : null}
@@ -1349,7 +1401,7 @@ export function App(): JSX.Element {
                               }
                             }}
                           >
-                            ↗ Öne getir
+                            {ui("↗ Öne getir")}
                           </button>
                         ) : null}
                       </span>
@@ -1370,17 +1422,20 @@ export function App(): JSX.Element {
               />
 
               {activeCase.turns.length > 0 ? (
-                <div className="ds-turn-list" aria-label="Oturum tur geçmişi">
+                <div className="ds-turn-list" aria-label={ui("Oturum tur geçmişi")}>
                   {activeCase.turns.map((turn) => (
                     <article key={turn.turnId} className="ds-turn" data-speaker={turn.speaker}>
                       <div className="ds-turn-by">
-                        <span>{turn.ownerLabel}</span>
-                        <span className="mono">Tur #{turn.turnNumber}</span>
+                        <span>{ui(turn.ownerLabel)}</span>
+                        <span className="mono">{turn.turnId.startsWith("radar_") ? "Radar" : `${en ? "Turn" : "Tur"} #${turn.turnNumber}`}</span>
                       </div>
                       <div
                         className="md-prose"
                         dangerouslySetInnerHTML={{
-                          __html: renderSafeMarkdown(turn.markdownReply),
+                          __html: renderSafeMarkdown(en && turn.turnId.startsWith("radar_") && turn.speaker === "system"
+                            ? `**PR #${activeCase.prFacts.binding?.number ?? activeCase.identity.number}** · ${activeCase.prFacts.binding?.branch ?? ""} · GitHub HEAD ${activeCase.prFacts.headSha?.slice(0,8) ?? "unknown"}` +
+                              (activeCase.gitFacts.worktreePath ? ` · Local checkout · ${activeCase.gitFacts.worktreePath} · ${activeCase.gitFacts.candidateSha?.slice(0,8) ?? "unknown"}` : "")
+                            : turn.markdownReply),
                         }}
                       />
                     </article>
@@ -1420,13 +1475,13 @@ export function App(): JSX.Element {
             </div>
 
             {/* LAYER 4B: Sticky Action & Inline Free Conversation Dock */}
-            <footer className="ds-dock" aria-label="Aksiyon iskelesi ve serbest konuşma">
+            <footer className="ds-dock" aria-label={ui("Aksiyon iskelesi ve serbest konuşma")}>
               {activeCase.primaryAction ? (
                 <div className="ds-dock-why">
-                  <span>{activeCase.primaryAction.rationale}</span>
+                  <span>{ui(activeCase.primaryAction.rationale)}</span>
                   {activeCase.primaryAction.guardOverrodeProposal ? (
                     <span className="ds-stamp" data-tone="warn">
-                      Çekirdek Koruması
+                      {ui("Çekirdek Koruması")}
                     </span>
                   ) : null}
                 </div>
@@ -1436,7 +1491,7 @@ export function App(): JSX.Element {
                 <div className="ds-chips" aria-label="Mesaja eklenecek bağlam çipleri">
                   {activeCase.contextAttachments.map((att) => (
                     <span key={att.attachmentId} className="ds-chip">
-                      <span>Bağlam eki · {att.sourceLabel}</span>
+                      <span>{ui("Bağlam eki ·")} {att.sourceLabel}</span>
                       <button
                         type="button"
                         aria-label={`Bağlam ekini kaldır: ${att.sourceLabel}`}
@@ -1459,16 +1514,27 @@ export function App(): JSX.Element {
               ) : null}
 
               <div className="ds-dock-row">
-                {activeCase.primaryAction ? (
+                {activeCase.primaryAction?.actionId === "inspect_reviewed_pr_updates" &&
+                   (selectedOptionId ?? activeCase.responseStage.selectedOptionId) === "audit_latest_commits" ? (
+                  <a className="ds-cta btn-primary-cta" href={activeExternalUrl + "/files"} target="_blank" rel="noopener noreferrer">
+                    <span className="ds-cta-verb cta-verb">{en ? "Review changes" : "PR farkını incele"}</span>
+                    <span className="ds-cta-detail">GitHub · #{activeCase.identity.number}</span>
+                  </a>
+                ) : activeCase.primaryAction?.actionId === "open_pr" ? (
+                  <a className="ds-cta btn-primary-cta" href={activeCase.prFacts.gateOnly ? activeExternalUrl + "/checks" : activeExternalUrl} target="_blank" rel="noopener noreferrer">
+                    <span className="ds-cta-verb cta-verb">{ui(activeCase.primaryAction.verb)}</span>
+                    <span className="ds-cta-detail">{ui(activeCase.primaryAction.detail)}</span>
+                  </a>
+                ) : activeCase.primaryAction ? (
                   <button
                     type="button"
                     className="ds-cta btn-primary-cta"
-                    disabled={visualBusy}
+                    disabled={visualBusy || (activeCase.primaryAction.actionId === "approve_publications" && !selectedPubSet.size)}
                     onClick={handlePrimaryCta}
                   >
-                    <span className="ds-cta-verb cta-verb">{activeCase.primaryAction.verb}</span>
+                    <span className="ds-cta-verb cta-verb">{ui(activeCase.primaryAction.verb)}</span>
                     <span className="ds-cta-detail cta-detail">
-                      {activeCase.primaryAction.detail}
+                      {ui(activeCase.primaryAction.detail)}
                     </span>
                   </button>
                 ) : null}
@@ -1476,18 +1542,18 @@ export function App(): JSX.Element {
                 {activeCase.responseStage.supportsInlineFreeChat ? (
                   <form className="ds-chat free-chat-form" onSubmit={handleFreeChatSubmit}>
                     <label htmlFor={`free-chat-${activeCase.identity.number}`} className="sr-only">
-                      {activeCase.activeOwner.shortLabel} oturumuna serbest konuşma mesajı
+                      {ui(activeCase.activeOwner.shortLabel)} {ui("oturumuna serbest konuşma mesajı")}
                     </label>
                     <textarea
                       id={`free-chat-${activeCase.identity.number}`}
                       className="ds-chat-input"
                       rows={1}
                       placeholder={
-                        activeCase.activeOwner.handoffId
+                        en ? "Send a message or choose an assistant… (Ctrl+Enter)" : activeCase.activeOwner.handoffId
                           ? `Doğrudan ${activeCase.activeOwner.label} oturumuna mesaj gönder… (Ctrl+Enter)`
                           : activeCase.priorSessions?.some((s) => s.canContinueInHud)
                             ? `Mesaj yazıp mevcut oturuma bağlan (Resume) veya asistan seç… (Ctrl+Enter)`
-                            : `${activeCase.activeOwner.shortLabel} dizininde asistan seçerek mesaj gönder… (Ctrl+Enter)`
+                            : `${ui(activeCase.activeOwner.shortLabel)} dizininde asistan seçerek mesaj gönder… (Ctrl+Enter)`
                       }
                       value={freeChatValue}
                       onInput={(e) =>
@@ -1511,7 +1577,7 @@ export function App(): JSX.Element {
                         (!freeChatValue.trim() && activeCase.contextAttachments.length === 0)
                       }
                     >
-                      Gönder
+                      {ui("Gönder")}
                     </button>
                   </form>
                 ) : null}
@@ -1521,14 +1587,14 @@ export function App(): JSX.Element {
         ) : (
           <main className="ds-stage">
             <div className="ds-scroll">
-              <p className="ds-label">Filtreyle eşleşen vaka bulunamadı.</p>
+              <p className="ds-label">{ui("Filtreyle eşleşen vaka bulunamadı.")}</p>
             </div>
           </main>
         )}
 
         {/* LAYER 5 (Wide Inline): Isolated Side Consultation Pane */}
         {activeCase && consultOpen && !discoveryOpen && layoutMode === "wide" ? (
-          <aside className="ds-consult" aria-label="İzole yan danışma paneli">
+          <aside className="ds-consult" aria-label={ui("İzole yan danışma paneli")}>
             <ConsultationDrawerContent
               caseView={activeCase}
               busy={visualBusy}
@@ -1560,7 +1626,7 @@ export function App(): JSX.Element {
           <button
             type="button"
             className="ds-toast-close"
-            aria-label="Durum bildirimini kapat"
+            aria-label={ui("Durum bildirimini kapat")}
             onClick={() => setToast(null)}
           >
             ×
@@ -1573,7 +1639,7 @@ export function App(): JSX.Element {
         <FocusDialog
           open={consultOpen && layoutMode === "compact"}
           titleId="dialog-consult-title"
-          title="İzole Yan Danışma"
+          title={ui("İzole Yan Danışma")}
           sheetInCompact
           onClose={() => setConsultOpen(false)}
         >
@@ -1602,8 +1668,8 @@ export function App(): JSX.Element {
           titleId="dialog-transfer-title"
           title={
             activeCase.activeOwner.kind === "local"
-              ? "Sahipliği Robo Oturumuna Devret"
-              : "Sahipliği Yerel Ajana Devret"
+              ? ui("Sahipliği Robo Oturumuna Devret")
+              : ui("Sahipliği Yerel Ajana Devret")
           }
           sheetInCompact
           onClose={() => setTransferModalOpen(false)}
@@ -1614,7 +1680,7 @@ export function App(): JSX.Element {
                 className="ds-btn"
                 onClick={() => setTransferModalOpen(false)}
               >
-                Vazgeç
+                {ui("Vazgeç")}
               </button>
               <button
                 type="button"
@@ -1625,15 +1691,13 @@ export function App(): JSX.Element {
                   dispatchIntent({ actionId: "transfer_ownership" });
                 }}
               >
-                Onayla ve Devret (Önceki Paused Kalır)
+                {ui("Onayla ve Devret (Önceki Paused Kalır)")}
               </button>
             </>
           }
         >
           <p>
-            Mevcut aktif oturum (<strong>{activeCase.activeOwner.label}</strong>) kapatılmaz veya
-            silinmez; <code>⏸ Askıda (Paused)</code> listesine alınır. İstenirse geri
-            devralınabilir ve iş bittiğinde ortak arşiv/temizlik adımında aynı akıbeti paylaşır.
+            {ui("Mevcut aktif oturum (")}<strong>{activeCase.activeOwner.label}</strong>{ui(") kapatılmaz veya silinmez;")} <code>{ui("⏸ Askıda (Paused)")}</code> {ui("listesine alınır. İstenirse geri devralınabilir ve iş bittiğinde ortak arşiv/temizlik adımında aynı akıbeti paylaşır.")}
           </p>
         </FocusDialog>
       ) : null}
@@ -1643,7 +1707,7 @@ export function App(): JSX.Element {
         <FocusDialog
           open={pausedModalOpen}
           titleId="dialog-paused-title"
-          title="Askıdaki (Paused) Önceki Oturumlar"
+          title={ui("Askıdaki (Paused) Önceki Oturumlar")}
           sheetInCompact
           onClose={() => setPausedModalOpen(false)}
         >
@@ -1656,7 +1720,7 @@ export function App(): JSX.Element {
                 </div>
                 <span className="ds-label">{p.reason}</span>
                 {p.lastHeadSha ? (
-                  <span className="ds-label mono">Son SHA: {p.lastHeadSha.slice(0, 8)}</span>
+                  <span className="ds-label mono">{ui("Son SHA:")} {p.lastHeadSha.slice(0, 8)}</span>
                 ) : null}
                 <div>
                   <button
@@ -1668,7 +1732,7 @@ export function App(): JSX.Element {
                       dispatchIntent({ actionId: "resume_paused_owner", pausedId: p.pausedId });
                     }}
                   >
-                    Sahipliği bu oturuma geri devral
+                    {ui("Sahipliği bu oturuma geri devral")}
                   </button>
                 </div>
               </div>
@@ -1682,7 +1746,7 @@ export function App(): JSX.Element {
         <FocusDialog
           open={closureModalOpen}
           titleId="dialog-closure-title"
-          title="Ortak Yaşam Döngüsü Kapanışı (Aktif + Paused)"
+          title={ui("Ortak Yaşam Döngüsü Kapanışı (Aktif + Paused)")}
           sheetInCompact
           onClose={() => setClosureModalOpen(false)}
           footer={
@@ -1692,7 +1756,7 @@ export function App(): JSX.Element {
                 className="ds-btn"
                 onClick={() => setClosureModalOpen(false)}
               >
-                Vazgeç
+                {ui("Vazgeç")}
               </button>
               <button
                 type="button"
@@ -1707,30 +1771,29 @@ export function App(): JSX.Element {
                   });
                 }}
               >
-                Ortak akıbeti uygula
+                {ui("Ortak akıbeti uygula")}
               </button>
             </>
           }
         >
           <p className="ds-label">
-            Aktif oturum, askıdaki tüm oturumlar ve yan danışma kayıtları tek atomik işlemde aynı
-            kapanış akıbetini paylaşır:
+            {ui("Aktif oturum, askıdaki tüm oturumlar ve yan danışma kayıtları tek atomik işlemde aynı kapanış akıbetini paylaşır:")}
           </p>
           <div className="ds-panel">
             <div className="ds-rows">
               <div className="ds-row">
                 <div className="ds-row-top">
-                  <strong>✓ Aktif: {activeCase.activeOwner.label}</strong>
+                  <strong>{ui("✓ Aktif:")} {activeCase.activeOwner.label}</strong>
                   <span className="mono">{formatBytesMb(activeCase.gitFacts.estimatedBytes)}</span>
                 </div>
                 <span className="ds-label mono">
-                  {activeCase.gitFacts.worktreePath ?? "Uzak oturum"}
+                  {activeCase.gitFacts.worktreePath ?? ui("Uzak oturum")}
                 </span>
               </div>
               {activeCase.pausedOwners.map((p) => (
                 <div key={p.pausedId} className="ds-row">
                   <div className="ds-row-top">
-                    <span>⏸ Askıda: {p.owner.label}</span>
+                    <span>{ui("⏸ Askıda:")} {p.owner.label}</span>
                     <span className="mono">{formatBytesMb(p.estimatedBytes)}</span>
                   </div>
                 </div>
@@ -1738,8 +1801,8 @@ export function App(): JSX.Element {
               {activeCase.consultations.map((c) => (
                 <div key={c.consultId} className="ds-row">
                   <div className="ds-row-top">
-                    <span>Danışma: {c.peerLabel}</span>
-                    <span className="mono">{c.turns.length} tur</span>
+                    <span>{ui("Danışma:")} {c.peerLabel}</span>
+                    <span className="mono">{c.turns.length} {ui("tur")}</span>
                   </div>
                 </div>
               ))}
@@ -1751,7 +1814,7 @@ export function App(): JSX.Element {
               checked={cleanDiskChecked}
               onChange={(e) => setCleanDiskChecked((e.target as HTMLInputElement).checked)}
             />
-            <span>İzole worktree ve geçici paket dizinlerini diskten temizle</span>
+            <span>{ui("İzole worktree ve geçici paket dizinlerini diskten temizle")}</span>
           </label>
           {cleanDiskChecked ? (
             <label className="ds-menu-item-title">
@@ -1763,8 +1826,7 @@ export function App(): JSX.Element {
                 }
               />
               <span>
-                Kaydedilmemiş geçici ajan değişiklikleri varsa da izole HUD worktree&apos;sini sil
-                (harici kullanıcı dizinlerine dokunulmaz)
+                {ui("Kaydedilmemiş geçici ajan değişiklikleri varsa da izole HUD worktree&apos;sini sil (harici kullanıcı dizinlerine dokunulmaz)")}
               </span>
             </label>
           ) : null}
@@ -1775,7 +1837,7 @@ export function App(): JSX.Element {
       <FocusDialog
         open={agentPicker !== null}
         titleId="dialog-agent-picker-title"
-        title={agentPicker?.title ?? "Çalışacak Yerel Asistanı Seçin"}
+        title={agentPicker?.title ?? ui("Çalışacak Yerel Asistanı Seçin")}
         sheetInCompact
         onClose={() => setAgentPicker(null)}
         footer={
@@ -1785,7 +1847,7 @@ export function App(): JSX.Element {
               className="ds-btn"
               onClick={() => setAgentPicker(null)}
             >
-              Vazgeç
+              {ui("Vazgeç")}
             </button>
             <button
               type="button"
@@ -1796,6 +1858,10 @@ export function App(): JSX.Element {
                 const current = agentPicker;
                 setAgentPicker(null);
                 if (current.kind === "case_intent" && activeCase) {
+                  if (activeCase.identity.caseKey !== current.caseKey) {
+                    showToast("err", "Seçili iş değişti. İlk karttaki taslağı yeniden aç.");
+                    return;
+                  }
                   beginFlight();
                   if (chosenResumeSpec) {
                     showToast(
@@ -1805,10 +1871,8 @@ export function App(): JSX.Element {
                     bridge.send({
                       type: "intent.dispatch",
                       intent: {
-                        intentId: nextIntentId(current.partial.actionId),
+                        intentId: trackIntent(current.partial),
                         caseKey: activeCase.identity.caseKey,
-                        expectedHandoffId: activeCase.activeOwner.handoffId ?? null,
-                        expectedTurnId: activeCase.activeOwner.turnId ?? null,
                         ...current.partial,
                         resumeSession: chosenResumeSpec,
                         ...(pickerPromptText.trim()
@@ -1827,10 +1891,8 @@ export function App(): JSX.Element {
                   bridge.send({
                     type: "intent.dispatch",
                     intent: {
-                      intentId: nextIntentId(current.partial.actionId),
+                      intentId: trackIntent(current.partial),
                       caseKey: activeCase.identity.caseKey,
-                      expectedHandoffId: activeCase.activeOwner.handoffId ?? null,
-                      expectedTurnId: activeCase.activeOwner.turnId ?? null,
                       ...current.partial,
                       targetAgentId: chosenAgentId,
                       allowAnalysisOnly: pickerAnalysisOnly,
@@ -1865,8 +1927,8 @@ export function App(): JSX.Element {
               {chosenResumeSpec
                 ? `⇄ Mevcut Oturuma Gönder (${chosenResumeSpec.label ?? "Resume"})`
                 : chosenAgentId === "antigravity-ide"
-                  ? "Dizini Aç & Görevi Panoya Kopyala"
-                  : "Gerçek Asistan Oturumunu Başlat"}
+                  ? ui("Dizini Aç & Görevi Panoya Kopyala")
+                  : ui("Gerçek Asistan Oturumunu Başlat")}
             </button>
           </>
         }
@@ -1874,10 +1936,10 @@ export function App(): JSX.Element {
         <p className="ds-label">
           {agentPicker?.kind === "surface_issue"
             ? `${agentPicker.pick.repo}#${agentPicker.pick.issueNumber} (${agentPicker.pick.title}) için izole çalışma oturumunu hangi yerel asistanla başlatmak istiyorsunuz?`
-            : "Tespit edilen geçmiş oturuma doğrudan devam edebilir (Resume), açık pencereyi masaüstünde öne getirebilir veya yeni bir yerel işçi başlatabilirsiniz:"}
+            : ui("Tespit edilen geçmiş oturuma doğrudan devam edebilir (Resume), açık pencereyi masaüstünde öne getirebilir veya yeni bir yerel işçi başlatabilirsiniz:")}
         </p>
 
-        <div className="ds-option-list" role="radiogroup" aria-label="Hedef yerel asistan listesi">
+        <div className="ds-option-list" role="radiogroup" aria-label={ui("Hedef yerel asistan listesi")}>
           {agentPicker?.kind === "case_intent" && activeCase?.priorSessions
             ? activeCase.priorSessions
                 .filter(
@@ -1909,15 +1971,14 @@ export function App(): JSX.Element {
                           assistantKind: ps.assistantKind,
                           sessionId: ps.sessionId,
                           runtime,
-                          cwd: activeCase.gitFacts.worktreePath ?? ps.cwd,
+                          cwd: ps.cwd ?? activeCase.gitFacts.worktreePath,
                           label: ps.label,
                         })
                       }
                     >
-                      <strong>⇄ Mevcut Oturuma Devam Et (Resume): {ps.label}</strong>
+                      <strong>{ui("⇄ Mevcut Oturuma Devam Et (Resume):")} {ps.label}</strong>
                       <span className="ds-option-desc mono">
-                        {runtime.toUpperCase()} · Oturum ID: {ps.sessionId.slice(0, 14)}… · Sonraki
-                        serbest mesajlar doğrudan bu oturuma gider
+                        {runtime.toUpperCase()} {ui("· Oturum ID:")} {ps.sessionId.slice(0, 14)}{ui("… · Sonraki serbest mesajlar doğrudan bu oturuma gider")}
                       </span>
                     </button>
                   );
@@ -1941,7 +2002,7 @@ export function App(): JSX.Element {
                 <strong>{target.label}</strong>
                 <span className="ds-option-desc mono">
                   {target.runtime === "ide"
-                    ? "Çalışma dizinini açar ve bağlamlı görev metnini panoya kopyalar"
+                    ? ui("Çalışma dizinini açar ve bağlamlı görev metnini panoya kopyalar")
                     : `${target.runtime.toUpperCase()} · ${target.transport.toUpperCase()} · yeni clawhandoff işçisi`}
                 </span>
               </button>
@@ -1967,20 +2028,20 @@ export function App(): JSX.Element {
                     });
                   }}
                 >
-                  ↗ Açık {ps.label} penceresini öne getir
-                  {pickerPromptText.trim() ? " (& notu kopyala)" : ""}
+                  {ui("↗ Açık")} {ps.label} {ui("penceresini öne getir")}
+                  {pickerPromptText.trim() ? ui("(& notu kopyala)") : ""}
                 </button>
               ))}
           </div>
         ) : null}
 
         <label className="ds-label" htmlFor="agent-picker-note">
-          Ek yönerge / görev notu (isteğe bağlı):
+          {ui("Ek yönerge / görev notu (isteğe bağlı):")}
         </label>
         <textarea
           id="agent-picker-note"
           className="ds-textarea"
-          placeholder="Asistana iletilecek ek bağlam veya özel talimat…"
+          placeholder={ui("Asistana iletilecek ek bağlam veya özel talimat…")}
           value={pickerPromptText}
           onInput={(e) => setPickerPromptText((e.target as HTMLTextAreaElement).value)}
         />
@@ -1997,8 +2058,7 @@ export function App(): JSX.Element {
               }}
             />
             <span>
-              Analiz / yeniden üretim kipinde başlat (<code>no-new-fix-pr</code> ve fırsat
-              issue&apos;larında PR veya sahiplik yorumu açmadan yerelde inceler)
+              {ui("Analiz / yeniden üretim kipinde başlat (")}<code>no-new-fix-pr</code> {ui("ve fırsat issue&apos;larında PR veya sahiplik yorumu açmadan yerelde inceler)")}
             </span>
           </label>
         ) : null}
@@ -2012,7 +2072,7 @@ export function App(): JSX.Element {
               checked={pickerPostClaim}
               onChange={(e) => setPickerPostClaim((e.target as HTMLInputElement).checked)}
             />
-            <span>GitHub issue altına sahiplik (claim) yorumu da gönder</span>
+            <span>{ui("GitHub issue altına sahiplik (claim) yorumu da gönder")}</span>
           </label>
         ) : null}
       </FocusDialog>

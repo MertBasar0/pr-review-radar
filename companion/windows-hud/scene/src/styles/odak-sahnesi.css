@@ -356,7 +356,7 @@ button {
   cursor: pointer;
   user-select: none;
   transition:
-    background-color 90ms ease,
+
     border-color 90ms ease,
     transform 60ms ease;
 }
@@ -1531,6 +1531,7 @@ a:hover {
 }
 
 .ds-cta {
+  text-decoration: none;
   min-width: 290px;
   max-width: 420px;
   display: flex;
@@ -2023,3 +2024,10 @@ a:hover {
     border-style: dashed;
   }
 }
+
+.ds-topbar-tools { min-width: 0; flex-shrink: 1; overflow-x: auto; scrollbar-width: thin; }
+.ds-topbar-tools > * { flex-shrink: 0; white-space: nowrap; }
+.ds-app[data-layout="compact"] .ds-topbar { flex-wrap: wrap; flex-basis: auto; gap: 3px; padding-block: 4px; }
+.ds-app[data-layout="compact"] .ds-topbar-tools { flex-wrap: wrap; width: 100%; }
+.ds-app[data-layout="compact"] .ds-topbar-tools .ds-hide-compact { display: inline-flex; }
+a.ds-cta { text-decoration: none; }

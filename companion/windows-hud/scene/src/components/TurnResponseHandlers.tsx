@@ -1,3 +1,4 @@
+import { ui } from "../language.ts";
 import type { JSX } from "preact";
 import type { WorkCaseView } from "../../../contracts/types.ts";
 import { renderSafeMarkdown } from "../lib/markdown.ts";
@@ -54,23 +55,23 @@ function FreeConversationStageHandler({
   }
 
   return (
-    <section className="ds-panel" aria-label="Serbest konuşma önerileri ve CI onay notu">
+    <section className="ds-panel" aria-label={ui("Serbest konuşma önerileri ve CI onay notu")}>
       <div className="ds-panel-head">
-        <span>Serbest konuşma · hızlı başlangıç</span>
+        <span>{ui("Serbest konuşma · hızlı başlangıç")}</span>
         <span className="ds-panel-sub">{caseView.activeDomainLabel}</span>
       </div>
 
       {stage.ciApprovalNote ? (
         <div className="ds-pub">
           <div className="ds-pub-head">
-            <strong>◷ Fork CI onay notu</strong>
-            <span className="ds-pub-target">kod hatası değil · maintainer onayı</span>
+            <strong>{ui("◷ Fork CI onay notu")}</strong>
+            <span className="ds-pub-target">{ui("kod hatası değil · maintainer onayı")}</span>
             <button
               type="button"
               className="ds-btn"
               onClick={() => onCopyText(stage.ciApprovalNote!, "CI onay notu")}
             >
-              Kopyala
+              {ui("Kopyala")}
             </button>
           </div>
           <pre className="ds-pre">{stage.ciApprovalNote}</pre>
@@ -79,7 +80,7 @@ function FreeConversationStageHandler({
 
       {quick.length > 0 ? (
         <div className="ds-panel-body">
-          <div className="ds-quick" role="group" aria-label="Hızlı yönlendirme önerileri">
+          <div className="ds-quick" role="group" aria-label={ui("Hızlı yönlendirme önerileri")}>
             {quick.map((q) => (
               <button
                 key={q}
@@ -106,13 +107,13 @@ function GuidedDecisionStageHandler({
   const activeId = selectedOptionId ?? caseView.responseStage.selectedOptionId ?? options[0]?.id;
 
   return (
-    <section className="ds-panel" aria-label="Seçenekli operatör karar sahnesi">
+    <section className="ds-panel" aria-label={ui("Seçenekli operatör karar sahnesi")}>
       <div className="ds-panel-head">
-        <span>Seçenekler · {options.length}</span>
-        <span className="ds-panel-sub">birini seç ya da alta kendi kararını yaz</span>
+        <span>{ui("Seçenekler ·")} {options.length}</span>
+        <span className="ds-panel-sub">{ui("birini seç ya da alta kendi kararını yaz")}</span>
       </div>
       <div className="ds-panel-body">
-        <div className="ds-option-list" role="radiogroup" aria-label="Karar seçenekleri">
+        <div className="ds-option-list" role="radiogroup" aria-label={ui("Karar seçenekleri")}>
           {options.map((opt, idx) => {
             const checked = opt.id === activeId;
             return (
@@ -126,13 +127,13 @@ function GuidedDecisionStageHandler({
               >
                 <div className="ds-option-head">
                   <strong>
-                    {idx + 1} · {opt.title}
+                    {idx + 1} · {ui(opt.title ?? "")}
                   </strong>
                   <span className="ds-stamp" data-tone="run">
-                    {opt.badge}
+                    {ui(opt.badge ?? "")}
                   </span>
                 </div>
-                <span className="ds-option-desc">{opt.effect}</span>
+                <span className="ds-option-desc">{ui(opt.effect ?? "")}</span>
               </button>
             );
           })}
@@ -150,11 +151,11 @@ function VerificationGateStageHandler({
   const { gitFacts } = caseView;
 
   return (
-    <section className="ds-panel" aria-label="Doğrulama ve kapsam kapısı">
+    <section className="ds-panel" aria-label={ui("Doğrulama ve kapsam kapısı")}>
       <div className="ds-panel-head">
-        <span>Doğrulama kapısı</span>
+        <span>{ui("Doğrulama kapısı")}</span>
         <span className="ds-panel-sub">
-          aday {(gitFacts.candidateSha ?? "yok").slice(0, 8)}
+          {ui("aday")} {(gitFacts.candidateSha ?? "yok").slice(0, 8)}
           {gitFacts.currentFileCount !== null ? ` · ${gitFacts.currentFileCount} dosya` : ""}
         </span>
       </div>
@@ -162,13 +163,13 @@ function VerificationGateStageHandler({
       {gitFacts.scopeDriftDetected ? (
         <div className="ds-row">
           <div className="ds-row-top">
-            <strong>■ Kapsam kayması tespit edildi (yayın kilitli)</strong>
+            <strong>{ui("■ Kapsam kayması tespit edildi (yayın kilitli)")}</strong>
             <span className="ds-row-val" data-tone="err">
-              +{gitFacts.unrelatedUpstreamCommits} yabancı commit
+              +{gitFacts.unrelatedUpstreamCommits} {ui("yabancı commit")}
             </span>
           </div>
           <span className="ds-label">
-            Yayın öncesi aktif sahibe kapsam daraltma uygulanmalıdır.
+            {ui("Yayın öncesi aktif sahibe kapsam daraltma uygulanmalıdır.")}
           </span>
         </div>
       ) : null}
@@ -176,7 +177,7 @@ function VerificationGateStageHandler({
       <div className="ds-rows">
         {gitFacts.checks.length === 0 ? (
           <div className="ds-row">
-            <span className="ds-label">Henüz kaydedilmiş bağımsız doğrulama koşusu yok.</span>
+            <span className="ds-label">{ui("Henüz kaydedilmiş bağımsız doğrulama koşusu yok.")}</span>
           </div>
         ) : (
           gitFacts.checks.map((chk) => {
@@ -189,7 +190,7 @@ function VerificationGateStageHandler({
                     {chk.command}
                   </span>
                   <span className="ds-row-val" data-tone={passed ? "ok" : "err"}>
-                    {passed ? "yeşil" : `çıkış ${chk.exitCode ?? "?"}`}
+                    {passed ? ui("yeşil") : `çıkış ${chk.exitCode ?? "?"}`}
                   </span>
                 </div>
                 {chk.log ? <pre className="ds-pre">{chk.log}</pre> : null}
@@ -201,7 +202,7 @@ function VerificationGateStageHandler({
 
       <div className="ds-panel-body">
         <label htmlFor={`fix-draft-${caseView.identity.number}`} className="ds-label">
-          {caseView.activeOwner.shortLabel} oturumuna gidecek düzeltme görevi (düzenlenebilir)
+          {caseView.activeOwner.shortLabel} {ui("oturumuna gidecek düzeltme görevi (düzenlenebilir)")}
         </label>
         <textarea
           id={`fix-draft-${caseView.identity.number}`}
@@ -225,16 +226,16 @@ function DraftApprovalStageHandler({
   const ciNote = caseView.responseStage.ciApprovalNote;
 
   return (
-    <section className="ds-panel" aria-label="Yayın taslağı onayı">
+    <section className="ds-panel" aria-label={ui("Yayın taslağı onayı")}>
       <div className="ds-panel-head">
-        <span>Yayın taslakları · {pubs.length}</span>
-        <span className="ds-panel-sub">ajan doğrudan GitHub&apos;a yazmaz</span>
+        <span>{ui("Yayın taslakları ·")} {pubs.length}</span>
+        <span className="ds-panel-sub">{ui("ajan doğrudan GitHub&apos;a yazmaz")}</span>
       </div>
 
       {pubs.length === 0 ? (
         <div className="ds-panel-body">
           <span className="ds-label">
-            Bu işlem güvenlik tarayıcısından geçerek senin onayınla yürütülecek (
+            {ui("Bu işlem güvenlik tarayıcısından geçerek senin onayınla yürütülecek (")}
             {caseView.primaryAction?.detail ?? caseView.identity.caseKey}).
           </span>
         </div>
@@ -256,7 +257,7 @@ function DraftApprovalStageHandler({
                 <span className="ds-pub-target">→ {pub.target}</span>
                 <span className="ds-pub-scrub" data-clean={String(pub.scrubClean)}>
                   {pub.scrubClean
-                    ? "✓ yol/token/AI imzası temiz"
+                    ? ui("✓ yol/token/AI imzası temiz")
                     : `■ engellendi: ${pub.scrubIssues.join(", ")}`}
                 </span>
               </div>
@@ -272,14 +273,14 @@ function DraftApprovalStageHandler({
       {ciNote ? (
         <div className="ds-pub">
           <div className="ds-pub-head">
-            <strong>◷ Fork CI onay notu</strong>
-            <span className="ds-pub-target">maintainer onayı</span>
+            <strong>{ui("◷ Fork CI onay notu")}</strong>
+            <span className="ds-pub-target">{ui("maintainer onayı")}</span>
             <button
               type="button"
               className="ds-btn"
               onClick={() => onCopyText(ciNote, "CI onay notu")}
             >
-              Kopyala
+              {ui("Kopyala")}
             </button>
           </div>
           <pre className="ds-pre">{ciNote}</pre>
@@ -293,17 +294,17 @@ function SessionRecoveryStageHandler({ caseView }: TurnResponseHandlerProps): JS
   const rec = caseView.responseStage.recovery;
 
   return (
-    <section className="ds-panel" aria-label="Kayıpsız oturum kurtarma">
+    <section className="ds-panel" aria-label={ui("Kayıpsız oturum kurtarma")}>
       <div className="ds-panel-head">
-        <span>Kayıpsız kurtarma</span>
-        <span className="ds-panel-sub">0 mükerrer ajan mesajı</span>
+        <span>{ui("Kayıpsız kurtarma")}</span>
+        <span className="ds-panel-sub">{ui("0 mükerrer ajan mesajı")}</span>
       </div>
 
       <div className="ds-rows">
         {rec?.preservedHandoffId ? (
           <div className="ds-row">
             <div className="ds-row-top">
-              <span>✓ Korunan oturum</span>
+              <span>{ui("✓ Korunan oturum")}</span>
               <span className="ds-row-val" data-tone="ok">
                 {rec.preservedHandoffId}
               </span>
@@ -313,7 +314,7 @@ function SessionRecoveryStageHandler({ caseView }: TurnResponseHandlerProps): JS
         {rec?.preservedCommitSha ? (
           <div className="ds-row">
             <div className="ds-row-top">
-              <span>✓ Korunan aday commit</span>
+              <span>{ui("✓ Korunan aday commit")}</span>
               <span className="ds-row-val" data-tone="ok">
                 {rec.preservedCommitSha.slice(0, 8)}
               </span>
@@ -322,7 +323,7 @@ function SessionRecoveryStageHandler({ caseView }: TurnResponseHandlerProps): JS
         ) : null}
         <div className="ds-row">
           <div className="ds-row-top">
-            <span>▲ Altyapı teşhis kodu</span>
+            <span>{ui("▲ Altyapı teşhis kodu")}</span>
             <span className="ds-row-val" data-tone="warn">
               {rec?.faultCode ?? "RECOVERY"}
             </span>
@@ -331,7 +332,7 @@ function SessionRecoveryStageHandler({ caseView }: TurnResponseHandlerProps): JS
       </div>
 
       <div className="ds-panel-body">
-        <pre className="ds-pre">{rec?.faultDetail ?? "Oturum durumu doğrulanacak."}</pre>
+        <pre className="ds-pre">{rec?.faultDetail ?? ui("Oturum durumu doğrulanacak.")}</pre>
       </div>
     </section>
   );
@@ -347,10 +348,10 @@ function LifecycleClosureStageHandler({
   const targets = caseView.responseStage.closureTargets ?? [];
 
   return (
-    <section className="ds-panel" aria-label="Ortak kapanış ve temizlik">
+    <section className="ds-panel" aria-label={ui("Ortak kapanış ve temizlik")}>
       <div className="ds-panel-head">
-        <span>Ortak akıbet · tek atomik kapanış</span>
-        <span className="ds-panel-sub">{targets.length} oturum hedefi</span>
+        <span>{ui("Ortak akıbet · tek atomik kapanış")}</span>
+        <span className="ds-panel-sub">{targets.length} {ui("oturum hedefi")}</span>
       </div>
 
       <div className="ds-rows">
@@ -377,7 +378,7 @@ function LifecycleClosureStageHandler({
             checked={cleanDiskChecked}
             onChange={(e) => onToggleCleanDisk((e.target as HTMLInputElement).checked)}
           />
-          <span>İzole worktree ve geçici disk kopyalarını da temizle</span>
+          <span>{ui("İzole worktree ve geçici disk kopyalarını da temizle")}</span>
         </label>
         {cleanDiskChecked ? (
           <label className="ds-menu-item-title">
@@ -387,8 +388,7 @@ function LifecycleClosureStageHandler({
               onChange={(e) => onToggleForceCleanDirty((e.target as HTMLInputElement).checked)}
             />
             <span>
-              Kaydedilmemiş geçici ajan değişiklikleri varsa da izole HUD worktree&apos;sini sil
-              (harici kullanıcı dizinlerine dokunulmaz)
+              {ui("Kaydedilmemiş geçici ajan değişiklikleri varsa da izole HUD worktree&apos;sini sil (harici kullanıcı dizinlerine dokunulmaz)")}
             </span>
           </label>
         ) : null}

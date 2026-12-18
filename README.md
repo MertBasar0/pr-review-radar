@@ -1,6 +1,6 @@
 # `@mertbasar0/pr-review-radar`
 
-An [OpenClaw Agent Template](https://clawhub.ai/mertbasar0/templates/pr-review-radar) (plus an optional [Windows Sticky Note HUD](companion/windows-hud/README.md)) that turns noisy GitHub pull request queues, CI check statuses, mergeability states, surface history, and unclaimed candidate issues into a compact, deterministic action radar.
+An [OpenClaw Agent Template](https://clawhub.ai/mertbasar0/templates/pr-review-radar) (plus an optional [Windows HUD · Focus Stage](companion/windows-hud/README.md)) that turns noisy GitHub pull request queues, CI check statuses, mergeability states, surface history, and unclaimed candidate issues into a compact, deterministic action radar.
 
 ## Capabilities
 

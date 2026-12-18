@@ -670,6 +670,10 @@ export class ExternalSessionDiscovery {
           }
         }
 
+        // An explicit session directory is stronger evidence than a reference
+        // in an unrelated conversation. Do not offer a resume that cannot bind.
+        if (matchedBy && wtNorm && s.cwdNorm && s.cwdNorm !== wtNorm &&
+            (!wtClaudeSlug || s.cwdNorm !== wtClaudeSlug) && s.canContinueInHud) continue;
         if (matchedBy) {
           const dedupKey = `${s.assistantKind}:${s.sessionId}`;
           if (!seenKinds.has(dedupKey)) {

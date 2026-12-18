@@ -1,3 +1,4 @@
+import { ui } from "../language.ts";
 import type { JSX } from "preact";
 import { useState } from "preact/hooks";
 import type {
@@ -78,11 +79,11 @@ export function SurfaceDiscoveryPane({
   };
 
   return (
-    <main className="ds-stage" aria-label="Hedef yüzey ve potansiyel issue keşfi">
+    <main className="ds-stage" aria-label={ui("Hedef yüzey ve potansiyel issue keşfi")}>
       <div className="ds-discovery">
         <div className="ds-discovery-top">
           <span className="ds-signature">
-            ◎ Yüzey keşfi · sahiplenmeden önce
+            {ui("◎ Yüzey keşfi · sahiplenmeden önce")}
             {brief ? ` · ${brief.repo}` : ""}
             {verifiedClock ? ` · doğrulama ${verifiedClock}` : ""}
           </span>
@@ -93,15 +94,15 @@ export function SurfaceDiscoveryPane({
               disabled={sweepInProgress}
               onClick={onRefreshDiscovery}
             >
-              {sweepInProgress ? "GitHub doğrulanıyor…" : "Durumları GitHub'dan yenile"}
+              {sweepInProgress ? ui("GitHub doğrulanıyor…") : ui("Durumları GitHub'dan yenile")}
             </button>
             <button type="button" className="ds-btn" onClick={onCloseDiscovery}>
-              Vaka sahnesine dön
+              {ui("Vaka sahnesine dön")}
             </button>
           </div>
         </div>
 
-        <h1>Otomasyon pilotu ve hedef yüzey fırsatları</h1>
+        <h1>{ui("Otomasyon pilotu ve hedef yüzey fırsatları")}</h1>
 
         <AutomationPanel
           automation={automation}
@@ -116,13 +117,13 @@ export function SurfaceDiscoveryPane({
 
         <form className="ds-discovery-form" onSubmit={handleAnalyzeSubmit}>
           <label htmlFor="surface-topic-input" className="sr-only">
-            Analiz edilecek hedef kod yüzeyi veya konu
+            {ui("Analiz edilecek hedef kod yüzeyi veya konu")}
           </label>
           <input
             id="surface-topic-input"
             type="text"
             className="ds-search"
-            placeholder="Hedef yüzey ya da konu (ör. sessions_spawn subagents, clawhub templates, gateway auth)…"
+            placeholder={ui("Hedef yüzey ya da konu (ör. sessions_spawn subagents, clawhub templates, gateway auth)…")}
             value={topicInput}
             onInput={(e) => setTopicInput((e.target as HTMLInputElement).value)}
           />
@@ -133,24 +134,23 @@ export function SurfaceDiscoveryPane({
           >
             {discovery?.analysisRunning
               ? `Analiz ediliyor (${discovery.analysisTopic ?? "…"})`
-              : "Analiz et"}
+              : ui("Analiz et")}
           </button>
         </form>
 
         {discovery?.analysisError ? (
           <div className="ds-verdict" data-tone="err">
-            <span className="ds-verdict-stamp">HATA</span>
+            <span className="ds-verdict-stamp">{ui("HATA")}</span>
             <span className="ds-verdict-text">{discovery.analysisError}</span>
           </div>
         ) : null}
 
         {/* 1. 5-Gate Vetted Clean Candidates */}
         <div>
-          <h2>5 kapı onaylı temiz aday issue&apos;lar · {candidates.length}</h2>
+          <h2>{ui("5 kapı onaylı temiz aday issue&apos;lar ·")} {candidates.length}</h2>
           {candidates.length === 0 ? (
             <p className="ds-label">
-              Şu an kuyrukta yeni 5-kapı onaylı aday yok; aşağıdaki yüzey fırsatlarını inceleyebilir
-              veya yukarıdan yeni bir yüzey taratabilirsin.
+              {ui("Şu an kuyrukta yeni 5-kapı onaylı aday yok; aşağıdaki yüzey fırsatlarını inceleyebilir veya yukarıdan yeni bir yüzey taratabilirsin.")}
             </p>
           ) : (
             <div className="ds-disc-list">
@@ -172,10 +172,10 @@ export function SurfaceDiscoveryPane({
                         data-tone={alreadyActive ? "sig" : cand.priorityFocus ? "sig" : "ok"}
                       >
                         {alreadyActive
-                          ? "YERELDE AKTİF"
+                          ? ui("YERELDE AKTİF")
                           : cand.priorityFocus
-                            ? "ÖNCELİKLİ ADAY"
-                            : "TEMİZ ADAY"}
+                            ? ui("ÖNCELİKLİ ADAY")
+                            : ui("TEMİZ ADAY")}
                       </span>
                       {cand.priority ? (
                         <span className="ds-stamp" data-tone="err">
@@ -189,7 +189,7 @@ export function SurfaceDiscoveryPane({
                         className="ds-btn ds-btn-strong"
                         onClick={() => onOpenExistingIssue(cand.number)}
                       >
-                        Vakayı aç →
+                        {ui("Vakayı aç →")}
                       </button>
                     ) : (
                       <button
@@ -205,7 +205,7 @@ export function SurfaceDiscoveryPane({
                           })
                         }
                       >
-                        Sahiplen &amp; başlat
+                        {ui("Sahiplen &amp; başlat")}
                       </button>
                     )}
                     <h3>{cand.title}</h3>
@@ -224,8 +224,8 @@ export function SurfaceDiscoveryPane({
           <>
             <div>
               <h2>
-                Odak raporu: {brief.topic} · {brief.counts.openIssues} açık issue ·{" "}
-                {brief.counts.localMatchedFiles} eşleşen dosya
+                {ui("Odak raporu:")} {brief.topic} · {brief.counts.openIssues} {ui("açık issue ·")}{" "}
+                {brief.counts.localMatchedFiles} {ui("eşleşen dosya")}
               </h2>
               {brief.statusCommentary ? <p>{brief.statusCommentary}</p> : null}
 
@@ -235,7 +235,7 @@ export function SurfaceDiscoveryPane({
                     <article key={`${opp.title}_${idx}`} className="ds-disc-item">
                       <div className="ds-disc-meta">
                         <span className="ds-stamp" data-tone="ok">
-                          FIRSAT
+                          {ui("FIRSAT")}
                         </span>
                         <span className="mono">{opp.refs.join(" ")}</span>
                       </div>
@@ -254,7 +254,7 @@ export function SurfaceDiscoveryPane({
                             })
                           }
                         >
-                          #{opp.primaryIssueNumber} başlat
+                          #{opp.primaryIssueNumber} {ui("başlat")}
                         </button>
                       ) : null}
                       <h3>{opp.title}</h3>
@@ -266,7 +266,7 @@ export function SurfaceDiscoveryPane({
             </div>
 
             <div>
-              <h2>Yüzeydeki açık issue&apos;lar · {brief.openIssues.length}</h2>
+              <h2>{ui("Yüzeydeki açık issue&apos;lar ·")} {brief.openIssues.length}</h2>
               <div className="ds-disc-list">
                 {brief.openIssues.map((iss: SurfaceOpenIssueView) => {
                   const alreadyActive = activeIssueNumbers.has(iss.number);
@@ -294,20 +294,20 @@ export function SurfaceDiscoveryPane({
                           }
                         >
                           {alreadyActive
-                            ? "YERELDE AKTİF"
+                            ? ui("YERELDE AKTİF")
                             : iss.noNewFixPr
-                              ? "ÖNCE ANALİZ"
+                              ? ui("ÖNCE ANALİZ")
                               : iss.priority
                                 ? iss.priority
-                                : "AÇIK ISSUE"}
+                                : ui("AÇIK ISSUE")}
                         </span>
                         {iss.linkedPrOpen ? (
                           <span className="ds-stamp" data-tone="warn">
-                            AÇIK PR VAR
+                            {ui("AÇIK PR VAR")}
                           </span>
                         ) : null}
                         <span className="ds-label mono">
-                          {iss.commentsCount} yorum{iss.author ? ` · @${iss.author}` : ""}
+                          {iss.commentsCount} {ui("yorum")}{iss.author ? ` · @${iss.author}` : ""}
                         </span>
                       </div>
                       {alreadyActive ? (
@@ -316,7 +316,7 @@ export function SurfaceDiscoveryPane({
                           className="ds-btn ds-btn-strong"
                           onClick={() => onOpenExistingIssue(iss.number)}
                         >
-                          Vakayı aç →
+                          {ui("Vakayı aç →")}
                         </button>
                       ) : (
                         <button
@@ -338,7 +338,7 @@ export function SurfaceDiscoveryPane({
                             })
                           }
                         >
-                          Asistanla başlat
+                          {ui("Asistanla başlat")}
                         </button>
                       )}
                       <h3>{iss.title}</h3>

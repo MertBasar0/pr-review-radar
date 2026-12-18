@@ -947,38 +947,13 @@ export class AutomationPilot {
       .toLowerCase();
 
     const baseBranch = "main";
-    if (cfg.localRepoPath) {
-      await this.run(
-        "git",
-        [
-          "-C",
-          cfg.localRepoPath,
-          "fetch",
-          "--quiet",
-          "--no-tags",
-          `https://github.com/${work.identity.repo}.git`,
-          `refs/heads/${baseBranch}`,
-        ],
-        { timeoutMs: 25_000 },
-      ).catch(() => undefined);
-    }
-
-    let mergeBase = "";
-    try {
-      mergeBase = (
-        await this.run("git", ["-C", winWt, "merge-base", "FETCH_HEAD", headSha], {
-          timeoutMs: 10_000,
-        })
-      ).stdout
-        .trim()
-        .toLowerCase();
-    } catch {
-      mergeBase = (
-        await this.run("git", ["-C", winWt, "rev-parse", `${headSha}~1`], { timeoutMs: 10_000 })
-      ).stdout
-        .trim()
-        .toLowerCase();
-    }
+    // Isolate the pilot from FETCH_HEAD in both the main and linked checkout.
+    const upstream = `refs/radar/pilot/${work.identity.repo}/${work.identity.number}/base`;
+    await this.run("git", ["-C", winWt, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head",
+      `https://github.com/${work.identity.repo}.git`, `+refs/heads/${baseBranch}:${upstream}`],
+      {timeoutMs: 25000});
+    const mergeBase = (await this.run("git", ["-C", winWt, "merge-base", upstream, headSha],
+      {timeoutMs: 10000})).stdout.trim().toLowerCase();
 
     const hasCommittedChanges = Boolean(mergeBase && mergeBase !== headSha);
 
@@ -1143,6 +1118,7 @@ export class AutomationPilot {
       return false;
     }
 
+    if (!this.enabled) return false;
     const branchName = `fix/issue-${work.identity.number}`;
     this.recordOperation({
       caseKey,
@@ -1163,6 +1139,7 @@ export class AutomationPilot {
     let createdUrl = "";
     try {
       await fs.writeFile(tmpBodyFile, `${prBody}\n`, "utf8");
+      if (!this.enabled) return false;
       const { stdout: prCreateOut } = await this.run(
         "gh",
         [
@@ -1182,6 +1159,14 @@ export class AutomationPilot {
         { timeoutMs: 45_000 },
       );
       createdUrl = prCreateOut.trim().split(/\r?\n/).at(-1)?.trim() ?? "";
+    } catch (error) {
+      // An interrupted response may hide a successful create. Reconcile before retry.
+      const result = await this.run("gh", ["pr", "list", "--repo", work.identity.repo,
+        "--head", branchName, "--author", viewerLogin, "--state", "open", "--json", "url,headRefOid"]);
+      const opened = JSON.parse(result.stdout || "[]") as Array<{url:string; headRefOid:string}>;
+      const match = opened.find(item => item.headRefOid === headSha);
+      if (!match) throw error;
+      createdUrl = match.url;
     } finally {
       await fs.rm(tmpBodyFile, { force: true }).catch(() => undefined);
     }

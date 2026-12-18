@@ -21,6 +21,8 @@ export type ResponseMode =
   | "lifecycle_closure";
 
 export type ActionId =
+  | "open_pr"
+  | "compose_message"
   | "claim_and_start_local"
   | "start_robo_work"
   | "stand_down_duplicate"
@@ -212,6 +214,8 @@ export interface PullRequestFacts {
   headSha: string | null;
   baseSha: string | null;
   mergeState: "CLEAN" | "DIRTY" | "BEHIND" | "BLOCKED" | "UNKNOWN" | null;
+  gateOnly?: boolean;
+  reviewDecision?: string | null;
   ciState: "passing" | "failing" | "action_required" | "pending" | "unknown";
   actionRequiredWorkflowCount: number;
   failingCheckNames: string[];
@@ -522,6 +526,8 @@ export interface WorkCaseView {
 }
 
 export interface IntentMessage {
+  expectedCandidateSha?: string | null;
+  expectedPrHead?: string | null;
   intentId: string;
   caseKey: string;
   actionId: ActionId;

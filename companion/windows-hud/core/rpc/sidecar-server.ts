@@ -120,7 +120,30 @@ export class OdakSahnesiSidecar {
     return { agentTargets, discovery, automation };
   }
 
+  private readonly inFlightCases = new Map<string, {intentId: string; result: Promise<RpcResponse>}>();
+
   async handleRequest(req: RpcRequest): Promise<RpcResponse> {
+    const params = req.method === "intent.dispatch" ? req.params?.intent as IntentMessage :
+      req.method === "session.bindResume" ? req.params :
+      req.method === "surface.startIssue" && req.params ? {
+        caseKey: String(req.params.repo ?? "openclaw/openclaw") + "#" + req.params.issueNumber,
+        intentId: req.params.intentId,
+      } : undefined;
+    if (!params?.caseKey || !params.intentId) return this.performRequest(req);
+    const key = String(params.caseKey).toLowerCase();
+    const intentId = String(params.intentId);
+    const pending = this.inFlightCases.get(key);
+    if (pending) {
+      if (pending.intentId === intentId) return {...await pending.result, id: req.id ?? null};
+      return {jsonrpc: "2.0", id: req.id ?? null, error: {code: -32000,
+        message: "Bu kartta bir işlem devam ediyor.", data: {errorCode: "CASE_BUSY"}}};
+    }
+    const result = this.performRequest(req);
+    this.inFlightCases.set(key, {intentId, result});
+    try {return await result;} finally {this.inFlightCases.delete(key);}
+  }
+
+  private async performRequest(req: RpcRequest): Promise<RpcResponse> {
     const id = req.id ?? null;
     if (req.jsonrpc !== "2.0" || !ALLOWED_RPC_METHODS.has(req.method)) {
       return {
@@ -345,6 +368,12 @@ export class OdakSahnesiSidecar {
         const intentId = String(req.params?.intentId ?? `surface_start_${Date.now()}`);
 
         const caseKey = canonicalCaseKey(repo, issueNumber);
+        const previous = this.store.getReceipt(intentId);
+        if (previous && previous.caseKey === caseKey) {
+          const current = this.store.getCase(caseKey);
+          return {jsonrpc:"2.0", id, result:{receipt:previous,
+            case:current ? this.arbitrator.projectView(current) : null, idempotentReplay:true}};
+        }
         let work = this.store.getCase(caseKey);
         if (!work) {
           work = new WorkCase({
@@ -473,6 +502,10 @@ export class OdakSahnesiSidecar {
           });
         }
 
+        if ((intent.expectedPrHead !== undefined && intent.expectedPrHead !== work.prFacts.headSha) ||
+            (intent.expectedCandidateSha !== undefined && intent.expectedCandidateSha !== work.gitFacts.candidateSha)) {
+          throw Object.assign(new Error("PR veya yerel aday değişti. Güncel commit’i kontrol et."), {code:"STALE_CHECKOUT"});
+        }
         const liveReceipt = this.liveAdapter
           ? await this.liveAdapter.executeIfApplicable(work, intent, this.arbitrator)
           : null;

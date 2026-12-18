@@ -1,3 +1,4 @@
+import { ui } from "../language.ts";
 import type { ComponentChildren, JSX } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 import { Icon } from "./Icon.tsx";
@@ -65,7 +66,7 @@ export function FocusDialog({
             onClick={onClose}
           >
             <Icon name="close" size={13} />
-            <span>Kapat</span>
+            <span>{ui("Kapat")}</span>
           </button>
         </div>
         <div className="dialog-body">{children}</div>

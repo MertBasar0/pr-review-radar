@@ -14,7 +14,7 @@ import { scrubPublicationText } from "../../contracts/types.ts";
 import type { ActionArbitrator } from "../domain/action-arbitrator.ts";
 import type { WorkCase } from "../domain/work-case.ts";
 import { LocalAgentBridge } from "./local-agent-bridge.ts";
-import { isHudManagedWorktreePath } from "./local-worktree-discovery.ts";
+import { verifyCheckout, isHudManagedWorktreePath } from "./local-worktree-discovery.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -270,14 +270,20 @@ export class LiveMutationAdapter {
             { code: "MISSING_PUSH_CONTEXT" },
           );
         }
-        const headOut = (await this.run("git", ["-C", wt, "rev-parse", "HEAD"])).stdout.trim();
+        const headOut = await verifyCheckout(work, this.run, wt);
         if (headOut.toLowerCase() !== expectedSha.toLowerCase()) {
           throw Object.assign(
             new Error(`Yerel HEAD (${headOut.slice(0, 8)}) onaylanan aday SHA (${expectedSha.slice(0, 8)}) ile eşleşmiyor.`),
             { code: "CANDIDATE_SHA_MISMATCH" },
           );
         }
-        const { remoteName } = await this.resolveOwnedForkRemote(wt, viewerLogin);
+        const { remoteName, forkSlug } = await this.resolveOwnedForkRemote(wt, viewerLogin);
+        const remotePr = JSON.parse((await this.run("gh", ["api", `repos/${work.identity.repo}/pulls/${prNum}`,
+          "--jq", "{state,sha:.head.sha,branch:.head.ref,fork:.head.repo.full_name}"], {timeoutMs:15000})).stdout);
+        if (remotePr?.state !== "open" || remotePr.sha !== work.prFacts.headSha || remotePr.branch !== prBranch ||
+            remotePr.fork?.toLowerCase() !== forkSlug.toLowerCase()) {
+          throw Object.assign(new Error("GitHub PR dalı veya commit’i değişti. Kartı yenile."), {code:"STALE_CHECKOUT"});
+        }
         await this.run("git", ["-C", wt, "push", remoteName, `${expectedSha}:refs/heads/${prBranch}`]);
         work.prFacts.headSha = expectedSha;
         executedNotes.push(`PR #${prNum} (${prBranch}) ← ${expectedSha.slice(0, 8)}`);
@@ -294,7 +300,7 @@ export class LiveMutationAdapter {
             code: "MISSING_NEW_PR_CONTEXT",
           });
         }
-        const headOut = (await this.run("git", ["-C", wt, "rev-parse", "HEAD"])).stdout.trim();
+        const headOut = await verifyCheckout(work, this.run, wt);
         if (headOut.toLowerCase() !== expectedSha.toLowerCase()) {
           throw Object.assign(new Error("Yerel HEAD onaylanan SHA ile eşleşmiyor."), {
             code: "CANDIDATE_SHA_MISMATCH",
@@ -434,15 +440,12 @@ export class LiveMutationAdapter {
           await fs.writeFile(tmpDot, `gitdir: ${nativeMeta.replace(/\\/g, "/")}\n`, "utf8");
           await fs.rename(tmpDot, dotGit);
         }
-        const headSha = (await this.run("git", ["-C", winWt, "rev-parse", "HEAD"])).stdout.trim();
-        if (/^[0-9a-f]{40}$/i.test(headSha)) {
-          work.gitFacts.candidateSha = headSha;
-        }
-      } catch {
-        // Keep preserved candidateSha if directory was already archived/moved.
+      } catch (error) {
+        // A main checkout has a .git directory instead of a gitdir file.
+        if (!["EISDIR", "EPERM"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
       }
     }
-
+    work.gitFacts.candidateSha = await verifyCheckout(work, this.run, rawWt);
     work.gitFacts.worktreePathMismatch = false;
     work.gitFacts.verificationError = null;
     work.gitFacts.verificationState = "verified";
@@ -471,7 +474,7 @@ export class LiveMutationAdapter {
       });
     }
     const winWt = toNativeWinPath(rawWt);
-    const headSha = (await this.run("git", ["-C", winWt, "rev-parse", "HEAD"])).stdout.trim();
+    const headSha = await verifyCheckout(work, this.run, winWt);
     const statusOut = (
       await this.run("git", ["-C", winWt, "status", "--porcelain", "--untracked-files=normal"])
     ).stdout.trim();
